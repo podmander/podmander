@@ -37,10 +37,19 @@ package Podmander.Control_Channel is
 
    procedure Close (Self : in out Channel);
 
+   type Send_Outcome is
+     (Message_Enqueued, Channel_Unavailable, Identity_Unknown);
+
    procedure Send
      (Self     : in out Channel;
       Identity : String;
       Message  : Podmander.Messages.Protocol_Message'Class);
+
+   procedure Send
+     (Self     : in out Channel;
+      Identity : String;
+      Message  : Podmander.Messages.Protocol_Message'Class;
+      Outcome  : out Send_Outcome);
 
    type Receive_Outcome is (Message_Received, No_Message, Malformed);
 

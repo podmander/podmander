@@ -221,7 +221,7 @@ crate = "czmq_ada"
 fulfilment = "solved"
 pinned = false
 transitivity = "direct"
-versions = "~0.5.0"
+versions = "~0.6.0"
 [solution.state.release]
 authors = [
 "Jochen Lillich <contact@geewiz.dev>",
@@ -242,10 +242,10 @@ tags = [
 "networking",
 "bindings",
 ]
-version = "0.5.0"
+version = "0.6.0"
 website = "https://github.com/geewiz/czmq_ada"
 [solution.state.release.origin]
-commit = "83b0ba41f60d82617e759478333914ac3d0a82af"
+commit = "48acd2d13dfd6a54da9753bc7c9f40e973dfaa61"
 url = "git+https://github.com/geewiz/czmq_ada.git"
 [[solution.state]]
 crate = "gnat"

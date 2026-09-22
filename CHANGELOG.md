@@ -7,10 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-09-22
+
 ### Added
 
 - Added `mise run setup` as a file task for installing local development system
   packages.
+
+### Changed
+
+- Control Channel sends now distinguish local enqueue, unavailable channels, and
+  unroutable Agent identities; the Supervisor leaves deployments Pending unless
+  their command is locally enqueued (#210)
 
 ## [0.4.0] - 2026-07-25
 

@@ -2,15 +2,17 @@
 --  SPDX-License-Identifier: Apache-2.0
 
 --  Behavioral tests for Podmander.Controller.Supervisor.
---  Uses in-process :memory: DB and a real ROUTER socket wrapped in a Control
---  Channel. With no connected peer the ROUTER silently drops outbound messages
---  (mandatory routing is off), so Tick's encode+send+Set_State path can be
---  exercised without a live agent.
+--  Uses an in-process :memory: DB. Tests without a live route show that
+--  scheduling can assign a node while deployment remains Pending; the final
+--  test drives the successful path through a real CURVE-protected route.
 
 with AUnit.Assertions;
 with AUnit.Test_Cases;
 with Ada.Calendar;
 with Ada.Strings.Unbounded;
+with CZMQ.Certificates;
+with CZMQ.Messages;
+with CZMQ.Sockets;
 with Podmander.Controller.Agent.Repository;
 with Podmander.Control_Channel;
 with Podmander.Controller.Node.Repository;
@@ -18,6 +20,11 @@ with Podmander.Controller.Service.Repository;
 with Podmander.Controller.Service_Catalog.Repository;
 with Podmander.Controller.Supervisor;
 with Podmander.Database;
+with Podmander.Messages;
+with Podmander.Messages.All_Kinds;
+pragma Unreferenced (Podmander.Messages.All_Kinds);
+with Podmander.Messages.Deployment_Commands;
+with Podmander.Messages.Heartbeats;
 with Podmander.Types;
 
 package body Podmander.Controller.Supervisor_Tests is
@@ -26,6 +33,8 @@ package body Podmander.Controller.Supervisor_Tests is
    use Ada.Strings.Unbounded;
    use AUnit.Assertions;
    use Podmander.Types;
+   use type CZMQ.Messages.Receive_Status;
+   use type Podmander.Control_Channel.Receive_Outcome;
 
    package DB renames Podmander.Database;
    package Agent_Repo renames Podmander.Controller.Agent.Repository;
@@ -141,10 +150,10 @@ package body Podmander.Controller.Supervisor_Tests is
    end Test_Recover_Leaves_Deployed_Untouched;
 
    -----------------------------------------------
-   --  Test 3: Tick schedules and deploys an unscheduled entry end-to-end
+   --  Test 3: Tick schedules an unscheduled entry but leaves it Pending
    -----------------------------------------------
 
-   procedure Test_Tick_Schedules_Unscheduled_Entry
+   procedure Test_Tick_Schedules_Unscheduled_Entry_Leaves_Pending
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
@@ -171,16 +180,16 @@ package body Podmander.Controller.Supervisor_Tests is
         (Cat.Assigned_Node.Present,
          "Tick must assign a node to an unscheduled entry when a Registered agent exists");
       Assert
-        (Cat.State = Podmander.Controller.In_Progress,
-         "Tick must deploy the entry once a node is assigned and an agent is Registered");
+        (Cat.State = Podmander.Controller.Pending,
+         "Tick must leave the entry Pending when the Channel is unavailable");
 
-   end Test_Tick_Schedules_Unscheduled_Entry;
+   end Test_Tick_Schedules_Unscheduled_Entry_Leaves_Pending;
 
    -----------------------------------------------
-   --  Test 4: Tick dispatches pending deploy, entry becomes In_Progress
+   --  Test 4: Tick leaves a pending entry Pending when the Channel is unavailable
    -----------------------------------------------
 
-   procedure Test_Tick_Deploys_Pending_Entry
+   procedure Test_Tick_Pending_Entry_Stays_Pending
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
@@ -203,10 +212,10 @@ package body Podmander.Controller.Supervisor_Tests is
 
       Cat := Cat_Repo.Get_By_Id (D, Cat.Id);
       Assert
-        (Cat.State = Podmander.Controller.In_Progress,
-         "Tick must transition a Pending entry with a Registered agent to In_Progress");
+        (Cat.State = Podmander.Controller.Pending,
+         "Tick must leave a Pending entry unchanged when the Channel is unavailable");
 
-   end Test_Tick_Deploys_Pending_Entry;
+   end Test_Tick_Pending_Entry_Stays_Pending;
 
    -----------------------------------------------
    --  Test 5: Tick leaves Pending when node has no registered agent
@@ -253,6 +262,101 @@ package body Podmander.Controller.Supervisor_Tests is
    --  No assert needed; reaching this point without an exception is the test.
    end Test_Tick_Empty_Catalog_Is_Noop;
 
+   -----------------------------------------------
+   --  Test 7: Tick deploys over a real CURVE route
+   -----------------------------------------------
+
+   procedure Test_Tick_Deploys_Over_Real_Route
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      Endpoint       : constant String := "inproc://supervisor-real-route";
+      Cert           : CZMQ.Certificates.Certificate;
+      Client_Cert    : CZMQ.Certificates.Certificate;
+      Dealer         : CZMQ.Sockets.Socket;
+      Chan           : Podmander.Control_Channel.Channel;
+      D              : DB.DB_Handle := DB.Open (":memory:");
+      Svc            : constant Podmander.Controller.Service_Id_Type :=
+        Seed_Service (D, "svc");
+      Node           : constant Node_Id_Type := Seed_Node (D, "node-1");
+      Cat            : constant Podmander.Controller.Service_Catalog_Entry :=
+        Cat_Repo.Create_Entry
+          (DB             => D,
+           Service_Id     => Svc,
+           Node_Id        => (Present => True, Node_Id => Node),
+           Target_Version => 1);
+      Identity       : Unbounded_String;
+      Holder         : Podmander.Control_Channel.Message_Holders.Holder;
+      Receive_Result : Podmander.Control_Channel.Receive_Outcome;
+   begin
+      Seed_Agent (D, "agent-1", Node, "conn-abc");
+
+      Cert.Generate;
+      Chan.Listen (Endpoint, Cert);
+      Client_Cert.Generate;
+      CZMQ.Sockets.Open_Dealer (Dealer);
+      Client_Cert.Apply (Dealer);
+      Dealer.Set_Curve_Serverkey (Cert.Public_Key);
+      Dealer.Set_Identity ("conn-abc");
+      Dealer.Set_Receive_Timeout (1000);
+      Dealer.Connect (Endpoint);
+
+      declare
+         Heartbeat :
+           constant Podmander.Messages.Heartbeats.Heartbeat_Message :=
+             (Connection_Id => To_Unbounded_String ("conn-abc"),
+              Timestamp     => Clock);
+         Msg       : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+      begin
+         Heartbeat.Encode (Msg);
+         Msg.Send (Dealer);
+      end;
+
+      Chan.Receive (Identity, Holder, Receive_Result);
+      Assert
+        (Receive_Result = Podmander.Control_Channel.Message_Received,
+         "DEALER priming message must reach the ROUTER");
+      Assert
+        (To_String (Identity) = "conn-abc",
+         "ROUTER must learn the Registered Agent identity");
+
+      Supervisor.Tick (D, Chan);
+
+      declare
+         Updated : constant Podmander.Controller.Service_Catalog_Entry :=
+           Cat_Repo.Get_By_Id (D, Cat.Id);
+      begin
+         Assert
+           (Updated.State = Podmander.Controller.In_Progress,
+            "Tick must mark an enqueued deployment In_Progress");
+      end;
+
+      declare
+         Reply  : CZMQ.Messages.Message;
+         Status : CZMQ.Messages.Receive_Status;
+      begin
+         CZMQ.Messages.Receive (Dealer, Reply, Status);
+         Assert
+           (Status = CZMQ.Messages.Success,
+            "DEALER must receive the deployment command");
+         declare
+            Decoded : constant Podmander.Messages.Protocol_Message'Class :=
+              Podmander.Messages.Decode (Reply);
+         begin
+            Assert
+              (Decoded in Podmander.Messages.Deployment_Command_Type'Class,
+               "DEALER must receive a Deployment_Command");
+            Assert
+              (Podmander.Messages.Deployment_Commands.Deployment_Command
+                 (Decoded)
+                 .Catalog_Id
+               = Cat.Id,
+               "Deployment command must identify the catalog entry");
+         end;
+      end;
+      Chan.Close;
+   end Test_Tick_Deploys_Over_Real_Route;
+
    overriding
    procedure Register_Tests (T : in out Supervisor_Test) is
       use AUnit.Test_Cases.Registration;
@@ -267,12 +371,12 @@ package body Podmander.Controller.Supervisor_Tests is
          "Recover leaves Deployed entries untouched");
       Register_Routine
         (T,
-         Test_Tick_Schedules_Unscheduled_Entry'Access,
-         "Tick schedules and deploys an unscheduled entry when a Registered agent exists");
+         Test_Tick_Schedules_Unscheduled_Entry_Leaves_Pending'Access,
+         "Tick schedules an unscheduled entry and leaves it Pending when the Channel is unavailable");
       Register_Routine
         (T,
-         Test_Tick_Deploys_Pending_Entry'Access,
-         "Tick transitions Pending entry to In_Progress when agent is registered");
+         Test_Tick_Pending_Entry_Stays_Pending'Access,
+         "Tick leaves a Pending entry Pending when the Channel is unavailable");
       Register_Routine
         (T,
          Test_Tick_No_Agent_Leaves_Pending'Access,
@@ -281,6 +385,10 @@ package body Podmander.Controller.Supervisor_Tests is
         (T,
          Test_Tick_Empty_Catalog_Is_Noop'Access,
          "Tick on empty catalog is a no-op");
+      Register_Routine
+        (T,
+         Test_Tick_Deploys_Over_Real_Route'Access,
+         "Tick deploys over a real CURVE route");
    end Register_Tests;
 
    Result : aliased AUnit.Test_Suites.Test_Suite;

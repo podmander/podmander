@@ -2,7 +2,7 @@
 %global debug_package %{nil}
 
 Name:           podmander
-Version:        0.4.0
+Version:        0.5.0
 Release:        1%{?dist}
 Summary:        Container orchestration for small multi-node deployments
 
@@ -62,6 +62,13 @@ install -Dpm0644 packaging/systemd/podmander-agent.service %{buildroot}%{_unitdi
 %{_unitdir}/podmander-agent.service
 
 %changelog
+* Tue Sep 22 2026 Jochen Lillich <contact@geewiz.dev> - 0.5.0-1
+- Add `mise run setup` as a file task for installing local development system
+  packages.
+- Control Channel sends now distinguish local enqueue, unavailable channels, and
+  unroutable Agent identities; the Supervisor leaves deployments Pending unless
+  their command is locally enqueued (#210).
+
 * Sat Jul 25 2026 Jochen Lillich <contact@geewiz.dev> - 0.4.0-1
 - Add named-port ingress configuration with persistent host/port reservations,
   loopback-bound Quadlet ports, and Caddy route rendering (#205).

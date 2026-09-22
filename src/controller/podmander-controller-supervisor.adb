@@ -47,6 +47,7 @@ package body Podmander.Controller.Supervisor is
    is
       use Podmander.Controller.Service_Catalog.Repository;
       use Podmander.Messages.Deployment_Commands;
+      use type Control_Channel.Send_Outcome;
       All_Agents          : constant Podmander.Types.Agent_Maps.Map :=
         Agent.Repository.Load_All (DB);
       Agent_Found         : Boolean := False;
@@ -103,26 +104,39 @@ package body Podmander.Controller.Supervisor is
            (Catalog_Id   => Cat_Entry.Id,
             Service_Name => Svc.Name,
             Quadlet      => To_Unbounded_String (Quadlet));
+         Outcome      : Control_Channel.Send_Outcome;
       begin
-         Chan.Send (To_String (Agent_Connection_Id), Cmd);
-         declare
-            Set_State_Ok : constant Boolean :=
-              Set_State (DB, Cat_Entry.Id, In_Progress);
-            pragma Unreferenced (Set_State_Ok);
-         begin
-            null;
-         end;
-         Podmander.Logging.Info
-           ("supervisor",
-            "Deploying "
-            & To_String (Svc.Name)
-            & " v"
-            & Cat_Entry.Target_Version'Image
-            & " to "
-            & To_String (Agent_Connection_Id)
-            & " (catalog "
-            & Cat_Entry.Id'Image
-            & ")");
+         Chan.Send (To_String (Agent_Connection_Id), Cmd, Outcome);
+         if Outcome = Control_Channel.Message_Enqueued then
+            declare
+               Set_State_Ok : constant Boolean :=
+                 Set_State (DB, Cat_Entry.Id, In_Progress);
+               pragma Unreferenced (Set_State_Ok);
+            begin
+               null;
+            end;
+            Podmander.Logging.Info
+              ("supervisor",
+               "Deploying "
+               & To_String (Svc.Name)
+               & " v"
+               & Cat_Entry.Target_Version'Image
+               & " to "
+               & To_String (Agent_Connection_Id)
+               & " (catalog "
+               & Cat_Entry.Id'Image
+               & ")");
+         else
+            Podmander.Logging.Warning
+              ("supervisor",
+               "Deployment attempt for "
+               & To_String (Svc.Name)
+               & " v"
+               & Cat_Entry.Target_Version'Image
+               & " was not enqueued ("
+               & Control_Channel.Send_Outcome'Image (Outcome)
+               & ")");
+         end if;
       end;
    end Try_Deploy_Entry;
 

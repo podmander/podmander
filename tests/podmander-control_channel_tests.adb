@@ -27,6 +27,7 @@ package body Podmander.Control_Channel_Tests is
    use AUnit.Assertions;
 
    package CC renames Podmander.Control_Channel;
+   use type CC.Send_Outcome;
    use type CC.Receive_Outcome;
 
    type CC_Test is new AUnit.Test_Cases.Test_Case with null record;
@@ -68,23 +69,24 @@ package body Podmander.Control_Channel_Tests is
       Msg.Send (Dealer);
    end Dealer_Send;
 
-   --  Test 1: Send on an unopened socket is a no-op, not an error. This is the
-   --  seam that lets handler logic run without a live socket.
-   procedure Test_Send_Unopened_Is_Noop
+   procedure Test_Send_Channel_Unavailable
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      Chan : CC.Channel;
-      Resp :
+      Chan    : CC.Channel;
+      Resp    :
         constant Podmander
                    .Messages
                    .Registration_Responses
                    .Registration_Response :=
           (Connection_Id => To_Unbounded_String ("nobody"));
+      Outcome : CC.Send_Outcome;
    begin
-      Chan.Send ("nobody", Resp);
-      Assert (True, "Send on an unopened socket must not raise");
-   end Test_Send_Unopened_Is_Noop;
+      Chan.Send ("nobody", Resp, Outcome);
+      Assert
+        (Outcome = CC.Channel_Unavailable,
+         "Send must report unavailable channel");
+   end Test_Send_Channel_Unavailable;
 
    procedure Test_Listen_Rejects_Invalid_Certificate
      (T : in out AUnit.Test_Cases.Test_Case'Class)
@@ -100,8 +102,8 @@ package body Podmander.Control_Channel_Tests is
          Assert (True, "Listen rejects an invalid controller certificate");
    end Test_Listen_Rejects_Invalid_Certificate;
 
-   --  Test 2: Send on a bound ROUTER with no connected peer drops the message
-   --  silently (mandatory routing is off) and must not raise.
+   --  Test 2: The legacy no-outcome Send overload must not raise when no peer
+   --  has a route. It discards the mandatory-routing outcome.
    procedure Test_Send_No_Peer_Is_Noop
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
@@ -121,6 +123,29 @@ package body Podmander.Control_Channel_Tests is
       Chan.Close;
       Assert (True, "Send to an unknown identity must not raise");
    end Test_Send_No_Peer_Is_Noop;
+
+   procedure Test_Send_Unknown_Identity_Reports_Identity_Unknown
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      Cert    : CZMQ.Certificates.Certificate;
+      Chan    : CC.Channel;
+      Outcome : CC.Send_Outcome;
+      Resp    :
+        constant Podmander
+                   .Messages
+                   .Registration_Responses
+                   .Registration_Response :=
+          (Connection_Id => To_Unbounded_String ("ghost"));
+   begin
+      Cert.Generate;
+      Chan.Listen ("inproc://cc-test-send-unknown-identity", Cert);
+      Chan.Send ("ghost", Resp, Outcome);
+      Chan.Close;
+      Assert
+        (Outcome = CC.Identity_Unknown,
+         "Send to an identity with no route must report Identity_Unknown");
+   end Test_Send_Unknown_Identity_Reports_Identity_Unknown;
 
    --  Test 3: Send addressed to a known identity reaches that DEALER, which
    --  decodes the original message. The DEALER first primes the ROUTER's
@@ -299,8 +324,8 @@ package body Podmander.Control_Channel_Tests is
    begin
       Register_Routine
         (T,
-         Test_Send_Unopened_Is_Noop'Access,
-         "Send on an unopened socket is a no-op");
+         Test_Send_Channel_Unavailable'Access,
+         "Send reports an unavailable channel");
       Register_Routine
         (T,
          Test_Listen_Rejects_Invalid_Certificate'Access,
@@ -309,6 +334,10 @@ package body Podmander.Control_Channel_Tests is
         (T,
          Test_Send_No_Peer_Is_Noop'Access,
          "Send to an unknown identity is a no-op");
+      Register_Routine
+        (T,
+         Test_Send_Unknown_Identity_Reports_Identity_Unknown'Access,
+         "Send to an identity with no route reports Identity_Unknown");
       Register_Routine
         (T, Test_Send_Round_Trip'Access, "Send reaches an addressed DEALER");
       Register_Routine

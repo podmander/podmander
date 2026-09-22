@@ -9,6 +9,7 @@ package body Podmander.Control_Channel is
 
    use Ada.Strings.Unbounded;
    use type CZMQ.Messages.Receive_Status;
+   use type CZMQ.Messages.Send_Status;
 
    Receive_Timeout_Ms : constant := 1000;
 
@@ -27,6 +28,7 @@ package body Podmander.Control_Channel is
       CZMQ.Sockets.Open_Router (Self.Socket);
       Certificate.Apply (Self.Socket);
       Self.Socket.Set_Curve_Server (True);
+      Self.Socket.Set_Router_Mandatory;
       Self.Socket.Set_Receive_Timeout (Receive_Timeout_Ms);
       Self.Socket.Bind (Address);
    end Listen;
@@ -41,18 +43,36 @@ package body Podmander.Control_Channel is
    procedure Send
      (Self     : in out Channel;
       Identity : String;
-      Message  : Podmander.Messages.Protocol_Message'Class) is
+      Message  : Podmander.Messages.Protocol_Message'Class)
+   is
+      Outcome : Send_Outcome;
+   begin
+      Self.Send (Identity, Message, Outcome);
+   end Send;
+
+   procedure Send
+     (Self     : in out Channel;
+      Identity : String;
+      Message  : Podmander.Messages.Protocol_Message'Class;
+      Outcome  : out Send_Outcome) is
    begin
       if not Self.Socket.Is_Valid then
+         Outcome := Channel_Unavailable;
          return;
       end if;
 
       declare
-         Msg : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+         Msg    : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+         Status : CZMQ.Messages.Send_Status;
       begin
          Msg.Add_String (Identity);
          Message.Encode (Msg);
-         Msg.Send (Self.Socket);
+         Msg.Send (Self.Socket, Status);
+         if Status = CZMQ.Messages.Unroutable then
+            Outcome := Identity_Unknown;
+         else
+            Outcome := Message_Enqueued;
+         end if;
       end;
    end Send;
 
