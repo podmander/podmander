@@ -9,6 +9,8 @@ configuration helpers, and Join Token enrollment support.
 
 ## Design
 
+- `Podmander.Optional` represents a value that may be absent without using
+  a sentinel. Caddy instantiates it for five domain value types.
 - `Podmander.Args` is intentionally minimal: it scans `Ada.Command_Line` for
   `--key=value` and `--key value` forms and leaves command semantics to callers.
 - `Podmander.Logging` centralizes log filtering and formatting behind a

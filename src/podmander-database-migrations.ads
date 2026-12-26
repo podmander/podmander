@@ -340,6 +340,43 @@ private
      & "    ON service_catalog(service_id, node_id)"
      & "    WHERE node_id IS NOT NULL;";
 
+   Migration_017_SQL : constant String :=
+     "CREATE TABLE IF NOT EXISTS caddy_components ("
+     & "node_id              INTEGER PRIMARY KEY REFERENCES nodes(id),"
+     & "availability         INTEGER NOT NULL DEFAULT 0 CHECK (availability IN (0, 1)),"
+     & "safety               INTEGER NOT NULL DEFAULT 0 CHECK (safety IN (0, 1)),"
+     & "desired_version      INTEGER CHECK (desired_version >= 1),"
+     & "known_active_version INTEGER CHECK (known_active_version >= 1),"
+     & "FOREIGN KEY (node_id, desired_version) REFERENCES caddy_configuration_versions(node_id, number),"
+     & "FOREIGN KEY (node_id, known_active_version) REFERENCES caddy_configuration_versions(node_id, number)"
+     & ");"
+     & "CREATE TABLE IF NOT EXISTS caddy_configuration_versions ("
+     & "node_id          INTEGER NOT NULL REFERENCES caddy_components(node_id),"
+     & "number           INTEGER NOT NULL CHECK (number >= 1),"
+     & "content          BLOB NOT NULL,"
+     & "hash             TEXT NOT NULL,"
+     & "source           INTEGER NOT NULL CHECK (source = 0),"
+     & "previous_version INTEGER CHECK (previous_version < number),"
+     & "PRIMARY KEY (node_id, number),"
+     & "FOREIGN KEY (node_id, previous_version) REFERENCES caddy_configuration_versions(node_id, number)"
+     & ");"
+     & "CREATE TABLE IF NOT EXISTS caddy_apply_attempts ("
+     & "id                     INTEGER PRIMARY KEY AUTOINCREMENT,"
+     & "node_id                INTEGER NOT NULL,"
+     & "version                INTEGER NOT NULL,"
+     & "expected_previous_hash TEXT,"
+     & "state                  INTEGER NOT NULL DEFAULT 0 CHECK (state BETWEEN 0 AND 5),"
+     & "sent_at                TEXT,"
+     & "deadline               TEXT,"
+     & "active_hash            TEXT,"
+     & "failure_stage          INTEGER CHECK (failure_stage BETWEEN 0 AND 7),"
+     & "diagnostic             TEXT,"
+     & "FOREIGN KEY (node_id, version) REFERENCES caddy_configuration_versions(node_id, number)"
+     & ");"
+     --  Prepared and Sent share one delivery slot across all Components.
+     & "CREATE UNIQUE INDEX IF NOT EXISTS idx_caddy_apply_attempts_in_flight"
+     & " ON caddy_apply_attempts ((1)) WHERE state IN (0, 1);";
+
    Migration_History : constant Migration_Array :=
      [1  =>
         (Version => 1,
@@ -404,6 +441,10 @@ private
       16 =>
         (Version => 16,
          SQL     =>
-           Ada.Strings.Unbounded.To_Unbounded_String (Migration_016_SQL))];
+           Ada.Strings.Unbounded.To_Unbounded_String (Migration_016_SQL)),
+      17 =>
+        (Version => 17,
+         SQL     =>
+           Ada.Strings.Unbounded.To_Unbounded_String (Migration_017_SQL))];
 
 end Podmander.Database.Migrations;

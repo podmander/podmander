@@ -20,7 +20,7 @@ operator rollback.
   Ingress Node or define an explicit cross-node migration contract; that work is
   outside #207.
 - A Caddy apply failure does not roll back Service deployment or placement.
-- Exactly one Caddy Apply Attempt may be non-terminal (`Prepared` or `Sent`) at
+- At most one Caddy Apply Attempt may be non-terminal (`Prepared` or `Sent`) at
   a time.
 
 ## Persistent model
@@ -85,6 +85,90 @@ Any result with an absent or unexpected active hash, including
 `Failed` transition. The exception is a first-install `Failed` result with no
 expected predecessor and no active hash: it confirms a known empty Caddy state,
 leaves `known_active_version` null, and keeps safety `Ready`.
+
+### Persistence contract (#211)
+
+- Opening a fresh database or upgrading a populated schema-16 database makes
+  the Caddy repository usable. Upgrading preserves existing Node and Service
+  Catalog data and does not elect an Ingress Node. Reopening does not reapply
+  the migration or reset Caddy state.
+- The repository can initialise and load one Caddy Component for an existing
+  Node. Initialising it again returns the existing Component without resetting
+  it. A new Component starts `Unavailable` and `Ready`, with no desired or
+  confirmed active Version. Updating one of the four fields leaves the others
+  unchanged. A Version reference must belong to that Component.
+- Appending a Configuration Version allocates the next number for its
+  Component, starting at 1, and preserves its content bytes, hash, source,
+  and optional lineage. Existing Versions cannot be changed through the
+  repository. The caller supplies the bytes, hash, and prior successful
+  Version, if any; the repository does not select eligible routes or decide
+  when bytes changed.
+- Preparing an Apply Attempt assigns a database-generated ID greater than
+  earlier Attempt IDs, including after a reopen. The repository can load the
+  Attempt by ID and persist its send and result fields. Absent predecessor,
+  timestamp, deadline, active hash, failure stage, and diagnostic values
+  remain absent rather than being replaced with zero or empty text. An update
+  does not change the Attempt's identity, Configuration Version, or expected
+  predecessor.
+- SQLite rejects a write that would leave more than one `Prepared` or `Sent`
+  Attempt, even across different Configuration Versions. Rejection leaves the
+  existing Attempt intact. A terminal Attempt does not occupy that slot.
+
+The repository owns durable state, not the decisions about placement, Node
+liveness or deletion, rendering, delivery, deadlines, or result correlation.
+Those are separate tickets. The repository must allow callers to combine its
+writes within a Controller transaction.
+
+Test repository behaviour through its public operations against real SQLite.
+Use a file-backed database for upgrade and reopen scenarios. Test the SQLite
+guard at the database seam as well: rejection through the repository alone
+would not establish that SQLite enforces the rule.
+
+#### Repository design
+
+`Podmander.Controller.Caddy` defines the domain types.
+`Podmander.Controller.Repository.Caddy` implements their persistence.
+The caller binds a repository to its connection for the operation. The
+repository does not own the connection, commit the caller's transaction, or
+retain loaded objects. The three stored entities share ownership and integrity
+rules, but loading one does not load its history.
+
+| Domain noun | Identity and responsibility |
+| --- | --- |
+| Node | Existing Controller entity. Caddy references it; the repository does not create Nodes or elect the Ingress Node. |
+| Caddy Component | Identified by its Node ID. Holds availability, delivery safety, and independent desired and known-active Version references. |
+| Caddy Configuration Version | Identified by the Component's Node ID and a distinct positive Version number. Owns the immutable content, hash, source, and optional lineage. The same Version number on another Component identifies a different Version. |
+| Caddy Apply Attempt | Identified by a distinct, database-generated Attempt ID. Refers to one Configuration Version and holds its expected predecessor and mutable delivery facts. It records an outcome without changing the Version. |
+
+Represent availability, safety, and Attempt state as separate types. A missing
+Version reference, hash, timestamp, failure stage, or diagnostic is explicit;
+it is not encoded as a sentinel. Hashes, timestamps, and diagnostics are values,
+not independent entities.
+
+`Ensure_Component (Node_Id)` and `Load_Component (Node_Id)` on a bound
+repository return a `Caddy_Component` snapshot. Its fields are `Node_Id`,
+`Availability`, `Safety`, `Desired_Version`, and `Known_Active_Version`.
+`Ensure_Component` is idempotent and accepts only an existing Node;
+`Load_Component` does not write and reports `Not_Found` when absent, following
+the Controller's `Database_Error` convention.
+
+Extend the interface as each later test needs it:
+
+- Set each Component field independently. To change several fields or also
+  change an Attempt, the Controller groups writes in its own transaction.
+- Append and load Versions; do not expose Version update or delete. A caller
+  supplies lineage in the same Component's history. Appending does not move the
+  desired or known-active reference.
+- Prepare and load Attempts, record send timestamps and deadlines, and record
+  outcomes and their evidence without overwriting previously recorded send
+  facts. `Unknown` releases the non-terminal slot but remains correctable by
+  a later correlated result. A free slot is not permission to deliver while
+  the Component is `Frozen`. The Controller, not the repository, decides if
+  a late result may change the Component's known-active reference.
+
+For example, the Component may desire Version 3 while Version 1 is known active
+and a failed Attempt for Version 2 remains on record. Updating any of those
+facts must not implicitly rewrite the others.
 
 ## Route rendering
 

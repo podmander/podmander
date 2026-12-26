@@ -7,10 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added Controller persistence for the Caddy Component, immutable
+  Configuration Versions, and Apply Attempts, preserving configuration and
+  diagnostic bytes exactly (#211)
+
 ### Changed
 
 - Controller repositories bind once to the existing SQLite connection
   without changing transaction ownership (#211)
+- Caddy reconciliation shares an optional-value implementation while keeping
+  absent diagnostics distinct from recorded empty diagnostics (#211)
 
 ## [0.5.0] - 2026-09-22
 

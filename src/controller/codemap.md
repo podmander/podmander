@@ -30,7 +30,7 @@ Deployment_Command can be delivered to the assigned Node.
   dispatches the message to the concrete `Handle_*` override in
   `Message_Handlers`.
 - Persistence is organized as repositories around domain aggregates:
-  `Repository.Agent`, `Repository.Node`,
+  `Repository.Agent`, `Repository.Caddy`, `Repository.Node`,
   `Repository.Service`, and `Repository.Service_Catalog`. These concrete
   children of `Repository` borrow the Controller connection for the caller's
   operation and hide SQL and serialization behind domain operations.

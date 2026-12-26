@@ -10,6 +10,8 @@ with Podmander.Agent.Host_Command.Result_Mapping_Tests;
 with Podmander.Agent.Podman_Tests;
 with Podmander.Controller.Agent.Liveness_Tests;
 with Podmander.Controller.Agent.Repository_Tests;
+with Podmander.Controller.Caddy.Migration_Tests;
+with Podmander.Controller.Caddy.Repository_Tests;
 with Podmander.Control_Channel_Tests;
 with Podmander.Controller.Enrollment_Authority_Tests;
 with Podmander.Controller.Node.Repository_Tests;
@@ -59,6 +61,10 @@ procedure Test_Runner is
         (Result, Podmander.Controller.Agent.Liveness_Tests.Suite);
       AUnit.Test_Suites.Add_Test
         (Result, Podmander.Controller.Agent.Repository_Tests.Suite);
+      AUnit.Test_Suites.Add_Test
+        (Result, Podmander.Controller.Caddy.Migration_Tests.Suite);
+      AUnit.Test_Suites.Add_Test
+        (Result, Podmander.Controller.Caddy.Repository_Tests.Suite);
       AUnit.Test_Suites.Add_Test
         (Result, Podmander.Control_Channel_Tests.Suite);
       AUnit.Test_Suites.Add_Test
