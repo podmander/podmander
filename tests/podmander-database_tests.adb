@@ -665,6 +665,29 @@ package body Podmander.Database_Tests is
          "After upsert, Get_Setting should return the latest value");
    end Test_Set_Setting_Upsert;
 
+   procedure Test_Column_Bytes (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Value  : constant String :=
+        "before" & ASCII.NUL & Character'Val (16#C3#) & Character'Val (16#A9#);
+      Handle : DB.DB_Handle := DB.Open (":memory:");
+      Query  : DB.Query_Handle :=
+        DB.Prepare (Handle, "SELECT CAST(?1 AS BLOB), ?1, '', NULL");
+   begin
+      DB.Bind_Text (QH => Query, Index => 1, Value => Value);
+      Assert (DB.Step (Query), "Expected a row of byte values");
+      Assert
+        (DB.Column_Bytes (Query, 0) = Value,
+         "BLOB bytes must survive an embedded NUL");
+      Assert
+        (DB.Column_Bytes (Query, 1) = Value,
+         "TEXT bytes must survive an embedded NUL");
+      Assert
+        (not DB.Column_Is_Null (Query, 2)
+         and then DB.Column_Bytes (Query, 2) = "",
+         "An empty byte value is not SQL NULL");
+      Assert (DB.Column_Is_Null (Query, 3), "Expected SQL NULL");
+   end Test_Column_Bytes;
+
    -- Test: Bind_Int inserts integer values correctly
    procedure Test_Bind_Int (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
@@ -1404,6 +1427,10 @@ package body Podmander.Database_Tests is
         (T,
          Test_Prepare_And_Step'Access,
          "Prepare/Bind/Step/Column_Text round-trip");
+      Register_Routine
+        (T,
+         Test_Column_Bytes'Access,
+         "Column_Bytes preserves NUL bytes and distinguishes empty from NULL");
       Register_Routine
         (T,
          Test_Bind_Int'Access,

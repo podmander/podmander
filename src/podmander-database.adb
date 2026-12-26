@@ -2,7 +2,9 @@
 --  SPDX-License-Identifier: Apache-2.0
 
 with Ada.Directories;
+with Ada.Streams;
 with Ada.Strings.Fixed;
+with Ada_Sqlite3.Blobs;
 with Podmander.Database.Migrations;
 with Podmander.Logging;
 
@@ -247,6 +249,20 @@ package body Podmander.Database is
    begin
       return Ada_Sqlite3.Column_Text (QH.Stmt, Index);
    end Column_Text;
+
+   function Column_Bytes (QH : Query_Handle; Index : Natural) return String is
+      Data     : constant Ada.Streams.Stream_Element_Array :=
+        Ada_Sqlite3.Blobs.Data
+          (Ada_Sqlite3.Blobs.Column_Blob (QH.Stmt, Index));
+      Position : Positive := 1;
+   begin
+      return Bytes : String (1 .. Data'Length) do
+         for Byte of Data loop
+            Bytes (Position) := Character'Val (Byte);
+            Position := Position + 1;
+         end loop;
+      end return;
+   end Column_Bytes;
 
    function Column_Int (QH : Query_Handle; Index : Natural) return Integer is
    begin

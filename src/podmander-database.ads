@@ -87,6 +87,10 @@ package Podmander.Database is
    function Column_Text (QH : Query_Handle; Index : Natural) return String;
    -- Read a text column from the current row.
 
+   function Column_Bytes (QH : Query_Handle; Index : Natural) return String;
+   -- Read TEXT or BLOB bytes from the current row, including embedded NULs.
+   -- Check Column_Is_Null first when NULL must differ from an empty value.
+
    function Column_Int (QH : Query_Handle; Index : Natural) return Integer;
    -- Read an integer column from the current row.
 
