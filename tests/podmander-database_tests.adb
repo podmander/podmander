@@ -9,7 +9,8 @@ with Ada.Strings.Unbounded;
 with Ada_Sqlite3;
 with Podmander.Database;
 with Podmander.Database.Migrations;
-with Podmander.Controller.Service.Repository;
+with Podmander.Controller.Repository.Service;
+with Podmander.Controller.Service;
 with Podmander.Controller;
 
 package body Podmander.Database_Tests is
@@ -20,7 +21,7 @@ package body Podmander.Database_Tests is
    package DB renames Podmander.Database;
    use type DB.Error_Kind;
    use type Ada_Sqlite3.Result_Code;
-   package Service_Repo renames Podmander.Controller.Service.Repository;
+   package Service_Repo renames Podmander.Controller.Repository.Service;
 
    type Database_Test is new AUnit.Test_Cases.Test_Case with null record;
 
@@ -1301,9 +1302,11 @@ package body Podmander.Database_Tests is
       Path : constant String := Unique_Temp_Path;
    begin
       declare
-         D   : DB.DB_Handle := DB.Open (Path);
-         Svc : constant Podmander.Controller.Service.Service :=
-           Service_Repo.Create (D, "upgrade-web");
+         D        : aliased DB.DB_Handle := DB.Open (Path);
+         Services : constant Service_Repo.Service_Repository :=
+           Service_Repo.Bind (D);
+         Svc      : constant Podmander.Controller.Service.Service :=
+           Services.Create ("upgrade-web");
       begin
          DB.Execute
            (D,
@@ -1323,7 +1326,7 @@ package body Podmander.Database_Tests is
          Podmander.Database.Migrations.Run_Pending (D);
          declare
             Loaded : constant Podmander.Controller.Service_Version :=
-              Service_Repo.Get_Version (D, Svc.Id, 1);
+              Services.Get_Version (Svc.Id, 1);
          begin
             Assert
               (To_String (Loaded.Image) = "nginx:old",

@@ -6,7 +6,7 @@ with AUnit.Test_Cases;
 with Ada.Calendar;
 with Ada.Calendar.Formatting;
 with Ada.Strings.Unbounded;
-with Podmander.Controller.Service.Repository;
+with Podmander.Controller.Repository.Service;
 with Podmander.Controller.Service.Json_Utils;
 with Podmander.Database;
 
@@ -16,7 +16,7 @@ package body Podmander.Controller.Service.Repository_Tests is
    use AUnit.Assertions;
 
    package DB renames Podmander.Database;
-   package Repo renames Podmander.Controller.Service.Repository;
+   package Repo renames Podmander.Controller.Repository.Service;
    package Json renames Podmander.Controller.Service.Json_Utils;
 
    use type DB.Error_Kind;
@@ -77,17 +77,18 @@ package body Podmander.Controller.Service.Repository_Tests is
    procedure Test_Create_Version (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      Svc    : constant Podmander.Controller.Service.Service :=
-        Repo.Create (D, My_Service);
-      SV     : constant Podmander.Controller.Service_Version :=
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      Svc      : constant Podmander.Controller.Service.Service :=
+        Services.Create (My_Service);
+      SV       : constant Podmander.Controller.Service_Version :=
         Make_Version (1, Svc.Id);
-      Loaded : Podmander.Controller.Service_Version;
+      Loaded   : Podmander.Controller.Service_Version;
    begin
-      Repo.Create_Version (D, SV);
+      Services.Create_Version (SV);
       Loaded :=
-        Repo.Get_Version
-          (D, Svc.Id, Podmander.Controller.Service_Version_Type (1));
+        Services.Get_Version
+          (Svc.Id, Podmander.Controller.Service_Version_Type (1));
       Assert (Loaded.Id > 0, "Id should be positive after insert");
       Assert (Loaded.Service_Id = Svc.Id, "Service_Id should match");
       Assert (To_String (Loaded.Image) = My_Image, "Image should match");
@@ -121,16 +122,17 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services  : constant Repo.Service_Repository := Repo.Bind (D);
       Svc       : constant Podmander.Controller.Service.Service :=
-        Repo.Create (D, My_Service);
+        Services.Create (My_Service);
       SV        : constant Podmander.Controller.Service_Version :=
         Make_Version (1, Svc.Id);
       Got_Error : Boolean := False;
    begin
-      Repo.Create_Version (D, SV);
+      Services.Create_Version (SV);
       begin
-         Repo.Create_Version (D, SV);
+         Services.Create_Version (SV);
       exception
          when E : DB.Database_Error =>
             declare
@@ -150,15 +152,15 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services  : constant Repo.Service_Repository := Repo.Bind (D);
       Got_Error : Boolean := False;
    begin
       begin
          declare
             Ignored : Podmander.Controller.Service_Version :=
-              Repo.Get_Version
-                (D,
-                 Podmander.Controller.Service_Id_Type (999),
+              Services.Get_Version
+                (Podmander.Controller.Service_Id_Type (999),
                  Podmander.Controller.Service_Version_Type (1));
          begin
             null;
@@ -184,25 +186,26 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      Svc    : constant Podmander.Controller.Service.Service :=
-        Repo.Create (D, My_Service);
-      SV1    : constant Podmander.Controller.Service_Version :=
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      Svc      : constant Podmander.Controller.Service.Service :=
+        Services.Create (My_Service);
+      SV1      : constant Podmander.Controller.Service_Version :=
         Make_Version (1, Svc.Id);
-      SV2    : Podmander.Controller.Service_Version :=
+      SV2      : Podmander.Controller.Service_Version :=
         Make_Version (2, Svc.Id);
-      SV3    : Podmander.Controller.Service_Version :=
+      SV3      : Podmander.Controller.Service_Version :=
         Make_Version (3, Svc.Id);
-      Latest : Podmander.Controller.Service_Version;
+      Latest   : Podmander.Controller.Service_Version;
    begin
       SV2.Image := To_Unbounded_String ("nginx:1.26");
       SV3.Image := To_Unbounded_String ("nginx:1.27");
 
-      Repo.Create_Version (D, SV1);
-      Repo.Create_Version (D, SV2);
-      Repo.Create_Version (D, SV3);
+      Services.Create_Version (SV1);
+      Services.Create_Version (SV2);
+      Services.Create_Version (SV3);
 
-      Latest := Repo.Get_Latest_Version (D, Svc.Id);
+      Latest := Services.Get_Latest_Version (Svc.Id);
       Assert
         (Latest.Version = Podmander.Controller.Service_Version_Type (3),
          "Latest version should be 3");
@@ -215,14 +218,15 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services  : constant Repo.Service_Repository := Repo.Bind (D);
       Got_Error : Boolean := False;
    begin
       begin
          declare
             Ignored : Podmander.Controller.Service_Version :=
-              Repo.Get_Latest_Version
-                (D, Podmander.Controller.Service_Id_Type (999));
+              Services.Get_Latest_Version
+                (Podmander.Controller.Service_Id_Type (999));
          begin
             null;
             pragma Unreferenced (Ignored);
@@ -247,21 +251,22 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      Svc    : constant Podmander.Controller.Service.Service :=
-        Repo.Create (D, My_Service);
-      SV     : Podmander.Controller.Service_Version :=
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      Svc      : constant Podmander.Controller.Service.Service :=
+        Services.Create (My_Service);
+      SV       : Podmander.Controller.Service_Version :=
         Make_Version (1, Svc.Id);
-      Loaded : Podmander.Controller.Service_Version;
+      Loaded   : Podmander.Controller.Service_Version;
    begin
       SV.Env_Count := 0;
       SV.Ports_Count := 0;
       SV.Volumes_Count := 0;
 
-      Repo.Create_Version (D, SV);
+      Services.Create_Version (SV);
       Loaded :=
-        Repo.Get_Version
-          (D, Svc.Id, Podmander.Controller.Service_Version_Type (1));
+        Services.Get_Version
+          (Svc.Id, Podmander.Controller.Service_Version_Type (1));
       Assert (Loaded.Env_Count = 0, "Env_Count should be 0");
       Assert (Loaded.Ports_Count = 0, "Ports_Count should be 0");
       Assert (Loaded.Volumes_Count = 0, "Volumes_Count should be 0");
@@ -276,12 +281,13 @@ package body Podmander.Controller.Service.Repository_Tests is
    procedure Test_Service_Create (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
-      Created : Podmander.Controller.Service.Service;
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      Created  : Podmander.Controller.Service.Service;
    begin
-      Created := Repo.Create (D, My_Service_Name);
+      Created := Services.Create (My_Service_Name);
       Assert
-        (To_String (Repo.Get_By_Id (D, Created.Id).Name) = My_Service_Name,
+        (To_String (Services.Get_By_Id (Created.Id).Name) = My_Service_Name,
          "Created service should be retrievable by its id");
       Assert
         (To_String (Created.Name) = My_Service_Name,
@@ -292,12 +298,13 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      First  : Podmander.Controller.Service.Service;
-      Second : Podmander.Controller.Service.Service;
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      First    : Podmander.Controller.Service.Service;
+      Second   : Podmander.Controller.Service.Service;
    begin
-      First := Repo.Create (D, My_Service_Name);
-      Second := Repo.Create (D, My_Service_Name);
+      First := Services.Create (My_Service_Name);
+      Second := Services.Create (My_Service_Name);
       Assert (First.Id = Second.Id, "Same name should return same id");
       Assert
         (To_String (Second.Name) = My_Service_Name,
@@ -308,12 +315,13 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
-      Created : Podmander.Controller.Service.Service;
-      Found   : Podmander.Controller.Service.Service;
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      Created  : Podmander.Controller.Service.Service;
+      Found    : Podmander.Controller.Service.Service;
    begin
-      Created := Repo.Create (D, My_Service_Name);
-      Found := Repo.Get_By_Name (D, My_Service_Name);
+      Created := Services.Create (My_Service_Name);
+      Found := Services.Get_By_Name (My_Service_Name);
       Assert (Found.Id = Created.Id, "Get_By_Name should return same id");
       Assert
         (To_String (Found.Name) = My_Service_Name,
@@ -324,13 +332,14 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services  : constant Repo.Service_Repository := Repo.Bind (D);
       Got_Error : Boolean := False;
    begin
       begin
          declare
             Ignored : Podmander.Controller.Service.Service :=
-              Repo.Get_By_Name (D, "nonexistent");
+              Services.Get_By_Name ("nonexistent");
          begin
             null;
             pragma Unreferenced (Ignored);
@@ -355,12 +364,13 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
-      Created : Podmander.Controller.Service.Service;
-      Found   : Podmander.Controller.Service.Service;
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      Created  : Podmander.Controller.Service.Service;
+      Found    : Podmander.Controller.Service.Service;
    begin
-      Created := Repo.Create (D, My_Service_Name);
-      Found := Repo.Get_By_Id (D, Created.Id);
+      Created := Services.Create (My_Service_Name);
+      Found := Services.Get_By_Id (Created.Id);
       Assert (Found.Id = Created.Id, "Get_By_Id should return same id");
       Assert
         (To_String (Found.Name) = My_Service_Name,
@@ -371,13 +381,14 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services  : constant Repo.Service_Repository := Repo.Bind (D);
       Got_Error : Boolean := False;
    begin
       begin
          declare
             Ignored : Podmander.Controller.Service.Service :=
-              Repo.Get_By_Id (D, Podmander.Controller.Service_Id_Type (999));
+              Services.Get_By_Id (Podmander.Controller.Service_Id_Type (999));
          begin
             null;
             pragma Unreferenced (Ignored);
@@ -401,18 +412,19 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      Svc    : constant Podmander.Controller.Service.Service :=
-        Repo.Create (D, My_Service);
-      SV     : Podmander.Controller.Service_Version :=
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      Svc      : constant Podmander.Controller.Service.Service :=
+        Services.Create (My_Service);
+      SV       : Podmander.Controller.Service_Version :=
         Make_Version (1, Svc.Id);
-      Loaded : Podmander.Controller.Service_Version;
+      Loaded   : Podmander.Controller.Service_Version;
    begin
       SV.Named_Ports_Count := 0;
       SV.Ingress :=
         (Host => Null_Unbounded_String, Port_Name => Null_Unbounded_String);
-      Repo.Create_Version (D, SV);
-      Loaded := Repo.Get_Version (D, Svc.Id, 1);
+      Services.Create_Version (SV);
+      Loaded := Services.Get_Version (Svc.Id, 1);
       Assert (Loaded.Named_Ports_Count = 0, "named ports default empty");
       Assert (Length (Loaded.Ingress.Host) = 0, "ingress host defaults empty");
       Assert
@@ -423,14 +435,15 @@ package body Podmander.Controller.Service.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      Svc    : constant Podmander.Controller.Service.Service :=
-        Repo.Create (D, "malformed");
-      SV     : constant Podmander.Controller.Service_Version :=
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      Svc      : constant Podmander.Controller.Service.Service :=
+        Services.Create ("malformed");
+      SV       : constant Podmander.Controller.Service_Version :=
         Make_Version (1, Svc.Id);
-      Raised : Boolean := False;
+      Raised   : Boolean := False;
    begin
-      Repo.Create_Version (D, SV);
+      Services.Create_Version (SV);
       DB.Execute
         (D,
          "UPDATE service_versions SET ports = 'not-json'"
@@ -440,7 +453,7 @@ package body Podmander.Controller.Service.Repository_Tests is
       begin
          declare
             Ignored : constant Podmander.Controller.Service_Version :=
-              Repo.Get_Version (D, Svc.Id, 1);
+              Services.Get_Version (Svc.Id, 1);
          begin
             pragma Unreferenced (Ignored);
          end;
@@ -450,6 +463,59 @@ package body Podmander.Controller.Service.Repository_Tests is
       end;
       Assert (Raised, "malformed active port JSON must fail closed");
    end Test_Malformed_Active_Port_JSON_Fails_Closed;
+
+   procedure Test_Scoped_Registration_Rolls_Back
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use type Podmander.Controller.Service_Id_Type;
+      use type Podmander.Controller.Service_Version_Type;
+      D : aliased DB.DB_Handle := DB.Open (":memory:");
+   begin
+      DB.Execute (D, "BEGIN");
+      declare
+         Services : constant Repo.Service_Repository := Repo.Bind (D);
+         Svc      : constant Podmander.Controller.Service.Service :=
+           Services.Create (My_Service);
+      begin
+         Services.Create_Version (Make_Version (1, Svc.Id));
+         begin
+            declare
+               Observer : constant Repo.Service_Repository := Repo.Bind (D);
+               Loaded   : constant Podmander.Controller.Service_Version :=
+                 Services.Get_Latest_Version (Svc.Id);
+               Seen     : constant Podmander.Controller.Service.Service :=
+                 Observer.Get_By_Name (My_Service);
+            begin
+               Assert
+                 (Loaded.Service_Id = Seen.Id and then Loaded.Version = 1,
+                  "The scoped view must use the caller's transaction");
+            end;
+         exception
+            when E : DB.Database_Error =>
+               if DB.Parse_Error (E).Kind /= DB.Not_Found then
+                  raise;
+               end if;
+               Assert (False, "The scoped view did not persist the version");
+         end;
+      end;
+      DB.Execute (D, "ROLLBACK");
+      begin
+         declare
+            Services : constant Repo.Service_Repository := Repo.Bind (D);
+            Svc      : constant Podmander.Controller.Service.Service :=
+              Services.Get_By_Name (My_Service);
+            pragma Unreferenced (Svc);
+         begin
+            Assert (False, "Caller rollback must remove the service");
+         end;
+      exception
+         when E : DB.Database_Error =>
+            Assert
+              (DB.Parse_Error (E).Kind = DB.Not_Found,
+               "Expected Not_Found after caller rollback");
+      end;
+   end Test_Scoped_Registration_Rolls_Back;
 
    overriding
    procedure Register_Tests (T : in out Repository_Test) is
@@ -491,6 +557,10 @@ package body Podmander.Controller.Service.Repository_Tests is
         (T,
          Test_Service_Create'Access,
          "Create a new service and verify id and name");
+      Register_Routine
+        (T,
+         Test_Scoped_Registration_Rolls_Back'Access,
+         "Scoped registration participates in the caller's transaction");
       Register_Routine
         (T,
          Test_Service_Create_Idempotent'Access,

@@ -3,23 +3,30 @@
 
 with Ada.Strings.Unbounded;
 
-package body Podmander.Controller.Node.Repository is
+package body Podmander.Controller.Repository.Node is
 
    use Ada.Strings.Unbounded;
+   use Podmander.Database;
+
+   function Bind
+     (Connection : aliased in out Database.DB_Handle) return Node_Repository is
+   begin
+      return Bound : Node_Repository (Connection'Access);
+   end Bind;
 
    -------------------
    -- Create_Or_Get --
    -------------------
 
    function Create_Or_Get
-     (DB : in out DB_Handle; Machine_Name : String) return Node_Id_Type is
+     (Self : Node_Repository; Machine_Name : String) return Node_Id_Type is
    begin
       --  Try to insert a new node. If the machine_name already exists,
       --  the UNIQUE constraint will fire; catch that and select instead.
       begin
          declare
             QH : Query_Handle :=
-              Prepare (DB, "INSERT INTO nodes (machine_name) VALUES (?)");
+              Prepare (Self, "INSERT INTO nodes (machine_name) VALUES (?)");
          begin
             Bind_Text (QH, 1, Machine_Name);
             while Step (QH) loop
@@ -29,7 +36,7 @@ package body Podmander.Controller.Node.Repository is
 
          --  Insert succeeded: fetch the new row id.
          declare
-            QH : Query_Handle := Prepare (DB, "SELECT last_insert_rowid()");
+            QH : Query_Handle := Prepare (Self, "SELECT last_insert_rowid()");
          begin
             if Step (QH) then
                return Node_Id_Type (Column_Int (QH, 0));
@@ -50,7 +57,7 @@ package body Podmander.Controller.Node.Repository is
             --  Select the existing id by name.
             declare
                QH : Query_Handle :=
-                 Prepare (DB, "SELECT id FROM nodes WHERE machine_name = ?");
+                 Prepare (Self, "SELECT id FROM nodes WHERE machine_name = ?");
             begin
                Bind_Text (QH, 1, Machine_Name);
                if Step (QH) then
@@ -75,10 +82,10 @@ package body Podmander.Controller.Node.Repository is
    ------------------
 
    function Load_By_Name
-     (DB : in out DB_Handle; Machine_Name : String) return Node_Id_Type
+     (Self : Node_Repository; Machine_Name : String) return Node_Id_Type
    is
       QH : Query_Handle :=
-        Prepare (DB, "SELECT id FROM nodes WHERE machine_name = ?");
+        Prepare (Self, "SELECT id FROM nodes WHERE machine_name = ?");
    begin
       Bind_Text (QH, 1, Machine_Name);
       if Step (QH) then
@@ -94,4 +101,4 @@ package body Podmander.Controller.Node.Repository is
       end if;
    end Load_By_Name;
 
-end Podmander.Controller.Node.Repository;
+end Podmander.Controller.Repository.Node;

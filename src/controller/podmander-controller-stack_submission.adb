@@ -6,6 +6,9 @@ with Ada.Strings.Fixed;
 with Podmander.Config.Parser;
 with Podmander.Controller.Service.Json_Utils;
 with Podmander.Controller.Registrar;
+with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Service;
+with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Controller.Scheduler;
 with Podmander.Controller.Strategies.First_Available;
 
@@ -135,7 +138,8 @@ package body Podmander.Controller.Stack_Submission is
    end Network_Conflict;
 
    function Submit
-     (DB : in out DB_Handle; TOML_Content : String) return Submission_Result
+     (DB : aliased in out DB_Handle; TOML_Content : String)
+      return Submission_Result
    is
       Parse_Res            : constant Podmander.Config.Parser.Parse_Result :=
         Podmander.Config.Parser.Parse_Content (TOML_Content);
@@ -175,9 +179,12 @@ package body Podmander.Controller.Stack_Submission is
          end;
 
          declare
+            Services   : constant Repository.Service.Service_Repository :=
+              Repository.Service.Bind (DB);
             Reg_Result :
               constant Podmander.Controller.Registrar.Register_Result :=
-                Podmander.Controller.Registrar.Register (DB, Parse_Res.Config);
+                Podmander.Controller.Registrar.Register
+                  (Services, Parse_Res.Config);
          begin
             if not Reg_Result.Ok then
                Rollback;
@@ -193,10 +200,18 @@ package body Podmander.Controller.Stack_Submission is
             end if;
 
             declare
+               Agents       : constant Repository.Agent.Agent_Repository :=
+                 Repository.Agent.Bind (DB);
+               Catalog      :
+                 constant Repository
+                            .Service_Catalog
+                            .Service_Catalog_Repository :=
+                   Repository.Service_Catalog.Bind (DB);
                Sched_Result :
                  constant Podmander.Controller.Scheduler.Schedule_Result :=
                    Podmander.Controller.Scheduler.Schedule
-                     (DB,
+                     (Agents         => Agents,
+                      Catalog        => Catalog,
                       Service_Id     => Reg_Result.Version.Service_Id,
                       Target_Version => Reg_Result.Version.Version,
                       Strategy       =>

@@ -5,9 +5,10 @@ with AUnit.Assertions;
 with AUnit.Test_Cases;
 with Ada.Calendar;
 with Ada.Strings.Unbounded;
-with Podmander.Controller.Node.Repository;
-with Podmander.Controller.Service_Catalog.Repository;
-with Podmander.Controller.Service.Repository;
+with Podmander.Controller.Repository.Node;
+with Podmander.Controller.Repository.Service_Catalog;
+with Podmander.Controller.Repository.Service;
+with Podmander.Controller.Service;
 with Podmander.Database;
 with Podmander.Types;
 
@@ -18,9 +19,9 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
    use Podmander.Types;
 
    package DB renames Podmander.Database;
-   package Svc_Repo renames Podmander.Controller.Service.Repository;
-   package Node_Repo renames Podmander.Controller.Node.Repository;
-   package Repo renames Podmander.Controller.Service_Catalog.Repository;
+   package Svc_Repo renames Podmander.Controller.Repository.Service;
+   package Node_Repo renames Podmander.Controller.Repository.Node;
+   package Repo renames Podmander.Controller.Repository.Service_Catalog;
 
    use type DB.Error_Kind;
 
@@ -36,12 +37,14 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
    -- Helper: create a service and at least one version so FK constraints
    -- are satisfied. Returns the service id.
    function Seed_Service
-     (Handle : in out DB.DB_Handle; Name : String; Versions : Positive)
+     (Handle : aliased in out DB.DB_Handle; Name : String; Versions : Positive)
       return Podmander.Controller.Service_Id_Type
    is
-      Svc_Rec : constant Podmander.Controller.Service.Service :=
-        Svc_Repo.Create (Handle, Name);
-      SV      : Podmander.Controller.Service_Version;
+      Services : constant Svc_Repo.Service_Repository :=
+        Svc_Repo.Bind (Handle);
+      Svc_Rec  : constant Podmander.Controller.Service.Service :=
+        Services.Create (Name);
+      SV       : Podmander.Controller.Service_Version;
    begin
       for V in 1 .. Versions loop
          SV.Id := 0;
@@ -49,16 +52,18 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
          SV.Version := Podmander.Controller.Service_Version_Type (V);
          SV.Image := To_Unbounded_String ("test:latest");
          SV.Created_At := Ada.Calendar.Clock;
-         Svc_Repo.Create_Version (Handle, SV);
+         Services.Create_Version (SV);
       end loop;
       return Svc_Rec.Id;
    end Seed_Service;
 
    -- Helper: create a node and return its id.
    function Seed_Node
-     (Handle : in out DB.DB_Handle; Name : String) return Node_Id_Type is
+     (Handle : aliased in out DB.DB_Handle; Name : String) return Node_Id_Type
+   is
+      Nodes : constant Node_Repo.Node_Repository := Node_Repo.Bind (Handle);
    begin
-      return Node_Repo.Create_Or_Get (Handle, Name);
+      return Nodes.Create_Or_Get (Name);
    end Seed_Node;
 
    ---------------------
@@ -67,14 +72,14 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
 
    procedure Test_Create_Entry (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 2);
       Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
       Cat_Ent : constant Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry
-          (D,
-           Service_Id     => Svc,
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 2);
    begin
@@ -104,11 +109,12 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "db", 1);
       Cat_Ent : constant Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry (D, Service_Id => Svc, Target_Version => 1);
+        Catalog.Create_Entry (Service_Id => Svc, Target_Version => 1);
    begin
       Assert (Cat_Ent.Id > 0, "Id should be positive after create");
       Assert
@@ -122,18 +128,18 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
 
    procedure Test_Get_By_Id (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 2);
       Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
       Created : constant Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry
-          (D,
-           Service_Id     => Svc,
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 2);
       Loaded  : constant Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Get_By_Id (D, Created.Id);
+        Catalog.Get_By_Id (Created.Id);
    begin
       Assert (Loaded.Id = Created.Id, "Id should match");
       Assert (Loaded.Service_Id = Svc, "Service_Id should match");
@@ -154,13 +160,14 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog   : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Got_Error : Boolean := False;
    begin
       begin
          declare
             Ignored : Podmander.Controller.Service_Catalog_Entry :=
-              Repo.Get_By_Id (D, 999);
+              Catalog.Get_By_Id (999);
          begin
             null;
             pragma Unreferenced (Ignored);
@@ -187,21 +194,21 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
    procedure Test_Get_Unscheduled (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D           : DB.DB_Handle := DB.Open (":memory:");
+      D           : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog     : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Svc         : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 1);
       Node        : constant Node_Id_Type := Seed_Node (D, "node-1");
       Ignored1    : Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry
-          (D,
-           Service_Id     => Svc,
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 1);
       Ignored2    : Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry (D, Service_Id => Svc, Target_Version => 1);
+        Catalog.Create_Entry (Service_Id => Svc, Target_Version => 1);
       Unscheduled :
         constant Podmander.Controller.Catalog_Entry_Vectors.Vector :=
-          Repo.Get_Unscheduled (D);
+          Catalog.Get_Unscheduled;
    begin
       pragma Unreferenced (Ignored1);
       Assert
@@ -219,19 +226,19 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
 
    procedure Test_Get_Pending (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 2);
       Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
       --  Entry with pending deployment: current_version defaults to 0, target is 2
       E       : Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry
-          (D,
-           Service_Id     => Svc,
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 2);
       Pending : constant Podmander.Controller.Catalog_Entry_Vectors.Vector :=
-        Repo.Get_Pending (D);
+        Catalog.Get_Pending;
    begin
       pragma Unreferenced (E);
       Assert (Natural (Pending.Length) = 1, "Should find 1 pending entry");
@@ -241,23 +248,23 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 2);
       Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
       E1      : constant Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry
-          (D,
-           Service_Id     => Svc,
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 2);
       Ignored : Boolean;
       Pending : Podmander.Controller.Catalog_Entry_Vectors.Vector;
    begin
       -- Mark entry as failed
-      Ignored := Repo.Update_On_Failure (D, E1.Id);
+      Ignored := Catalog.Update_On_Failure (E1.Id);
       pragma Unreferenced (Ignored);
-      Pending := Repo.Get_Pending (D);
+      Pending := Catalog.Get_Pending;
       Assert
         (Natural (Pending.Length) = 0,
          "Should find 0 pending entries when the only one has failed");
@@ -271,32 +278,31 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 2);
       Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
       Cat_Ent : constant Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry
-          (D,
-           Service_Id     => Svc,
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 2);
       Updated : Boolean;
       Loaded  : Podmander.Controller.Service_Catalog_Entry;
    begin
       -- Mark as failed first
-      Updated := Repo.Update_On_Failure (D, Cat_Ent.Id);
+      Updated := Catalog.Update_On_Failure (Cat_Ent.Id);
       Assert (Updated, "Update_On_Failure should return True");
 
       -- Then mark as success
       Updated :=
-        Repo.Update_On_Success
-          (D,
-           Cat_Ent.Id,
+        Catalog.Update_On_Success
+          (Cat_Ent.Id,
            Current_Version => Podmander.Controller.Service_Version_Type (2));
       Assert (Updated, "Update_On_Success should return True");
 
-      Loaded := Repo.Get_By_Id (D, Cat_Ent.Id);
+      Loaded := Catalog.Get_By_Id (Cat_Ent.Id);
       Assert
         (Loaded.Current_Version.Present
          and then Loaded.Current_Version.Version
@@ -311,13 +317,13 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Updated : Boolean;
    begin
       Updated :=
-        Repo.Update_On_Success
-          (D,
-           999,
+        Catalog.Update_On_Success
+          (999,
            Current_Version => Podmander.Controller.Service_Version_Type (1));
       Assert
         (not Updated, "Update_On_Success should return False for unknown id");
@@ -331,23 +337,23 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 2);
       Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
       Cat_Ent : constant Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry
-          (D,
-           Service_Id     => Svc,
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 2);
       Updated : Boolean;
       Loaded  : Podmander.Controller.Service_Catalog_Entry;
    begin
-      Updated := Repo.Update_On_Failure (D, Cat_Ent.Id);
+      Updated := Catalog.Update_On_Failure (Cat_Ent.Id);
       Assert (Updated, "Update_On_Failure should return True");
 
-      Loaded := Repo.Get_By_Id (D, Cat_Ent.Id);
+      Loaded := Catalog.Get_By_Id (Cat_Ent.Id);
       Assert
         (Loaded.State = Podmander.Controller.Failed,
          "State should be Failed after failure");
@@ -357,10 +363,11 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Updated : Boolean;
    begin
-      Updated := Repo.Update_On_Failure (D, 999);
+      Updated := Catalog.Update_On_Failure (999);
       Assert
         (not Updated, "Update_On_Failure should return False for unknown id");
    end Test_Update_On_Failure_Not_Found;
@@ -371,19 +378,20 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
 
    procedure Test_Assign_Node (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 1);
       Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
       Cat_Ent : constant Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry (D, Service_Id => Svc, Target_Version => 1);
+        Catalog.Create_Entry (Service_Id => Svc, Target_Version => 1);
       Updated : Boolean;
       Loaded  : Podmander.Controller.Service_Catalog_Entry;
    begin
-      Updated := Repo.Assign_Node (D, Cat_Ent.Id, Node);
+      Updated := Catalog.Assign_Node (Cat_Ent.Id, Node);
       Assert (Updated, "Assign_Node should return True");
 
-      Loaded := Repo.Get_By_Id (D, Cat_Ent.Id);
+      Loaded := Catalog.Get_By_Id (Cat_Ent.Id);
       Assert
         (Loaded.Assigned_Node.Present
          and then Loaded.Assigned_Node.Node_Id = Node,
@@ -394,10 +402,11 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Updated : Boolean;
    begin
-      Updated := Repo.Assign_Node (D, 999, Node_Id => 1);
+      Updated := Catalog.Assign_Node (999, Node_Id => 1);
       Assert (not Updated, "Assign_Node should return False for unknown id");
    end Test_Assign_Node_Not_Found;
 
@@ -407,28 +416,28 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
 
    procedure Test_Set_Target (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 3);
       Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
       Cat_Ent : constant Podmander.Controller.Service_Catalog_Entry :=
-        Repo.Create_Entry
-          (D,
-           Service_Id     => Svc,
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 2);
       Updated : Boolean;
       Loaded  : Podmander.Controller.Service_Catalog_Entry;
    begin
       -- First mark as failed
-      Updated := Repo.Update_On_Failure (D, Cat_Ent.Id);
+      Updated := Catalog.Update_On_Failure (Cat_Ent.Id);
       Assert (Updated, "Update_On_Failure should return True");
 
       -- Set new target (should also clear failed)
-      Updated := Repo.Set_Target (D, Cat_Ent.Id, Target_Version => 3);
+      Updated := Catalog.Set_Target (Cat_Ent.Id, Target_Version => 3);
       Assert (Updated, "Set_Target should return True");
 
-      Loaded := Repo.Get_By_Id (D, Cat_Ent.Id);
+      Loaded := Catalog.Get_By_Id (Cat_Ent.Id);
       Assert
         (Loaded.Target_Version = Podmander.Controller.Service_Version_Type (3),
          "Target_Version should be 3");
@@ -441,10 +450,11 @@ package body Podmander.Controller.Service_Catalog.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Repo.Service_Catalog_Repository := Repo.Bind (D);
       Updated : Boolean;
    begin
-      Updated := Repo.Set_Target (D, 999, Target_Version => 1);
+      Updated := Catalog.Set_Target (999, Target_Version => 1);
       Assert (not Updated, "Set_Target returns False for unknown id");
    end Test_Set_Target_Not_Found;
 

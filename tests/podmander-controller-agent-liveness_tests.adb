@@ -15,8 +15,8 @@ with AUnit.Test_Cases;
 with Ada.Calendar;
 with Ada.Strings.Unbounded;
 with Podmander.Controller.Agent.Liveness;
-with Podmander.Controller.Agent.Repository;
-with Podmander.Controller.Node.Repository;
+with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Node;
 with Podmander.Database;
 with Podmander.Types;
 
@@ -28,8 +28,8 @@ package body Podmander.Controller.Agent.Liveness_Tests is
    use Podmander.Types;
 
    package DB renames Podmander.Database;
-   package Agent_Repo renames Podmander.Controller.Agent.Repository;
-   package Node_Repo renames Podmander.Controller.Node.Repository;
+   package Agent_Repo renames Podmander.Controller.Repository.Agent;
+   package Node_Repo renames Podmander.Controller.Repository.Node;
    package Liveness renames Podmander.Controller.Agent.Liveness;
 
    type Liveness_Test is new AUnit.Test_Cases.Test_Case with null record;
@@ -46,13 +46,15 @@ package body Podmander.Controller.Agent.Liveness_Tests is
    --  (agents.node_id references nodes.id); the node itself is irrelevant to
    --  liveness logic and is never queried by the tests.
    procedure Seed_Agent
-     (Handle    : in out DB.DB_Handle;
+     (Handle    : aliased in out DB.DB_Handle;
+      Agents    : Agent_Repo.Agent_Repository;
       Name      : String;
       State     : Agent_State;
       Last_Seen : Ada.Calendar.Time)
    is
+      Nodes   : constant Node_Repo.Node_Repository := Node_Repo.Bind (Handle);
       Node_Id : constant Podmander.Types.Node_Id_Type :=
-        Node_Repo.Create_Or_Get (Handle, "node-" & Name);
+        Nodes.Create_Or_Get ("node-" & Name);
       Info    : Agent_Info :=
         (Id            => 0,
          Name          => To_Unbounded_String (Name),
@@ -61,19 +63,19 @@ package body Podmander.Controller.Agent.Liveness_Tests is
          Last_Seen     => Last_Seen,
          Node_Id       => Node_Id);
    begin
-      Agent_Repo.Register (Handle, Info);
+      Agents.Register (Info);
       --  Register always persists as Registered; patch the state afterwards.
       if State /= Registered then
          Info.State := State;
-         Agent_Repo.Set_State (Handle, Info);
+         Agents.Set_State (Info);
       end if;
    end Seed_Agent;
 
    --  Return the state of the sole agent named Name from the DB.
    function Get_State
-     (Handle : in out DB.DB_Handle; Name : String) return Agent_State
+     (Agents : Agent_Repo.Agent_Repository; Name : String) return Agent_State
    is
-      All_Agents : constant Agent_Maps.Map := Agent_Repo.Load_All (Handle);
+      All_Agents : constant Agent_Maps.Map := Agents.Load_All;
    begin
       return All_Agents.Element (Name).State;
    end Get_State;
@@ -96,12 +98,13 @@ package body Podmander.Controller.Agent.Liveness_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Seed_Agent (D, "a1", Registered, Clock - Idle_Unresponsive);
-      Liveness.Check_Timeouts (D, Agent_Timeout);
+      Seed_Agent (D, Agents, "a1", Registered, Clock - Idle_Unresponsive);
+      Liveness.Check_Timeouts (Agents, Agent_Timeout);
       Assert
-        (Get_State (D, "a1") = Unresponsive,
+        (Get_State (Agents, "a1") = Unresponsive,
          "Registered agent idle 2.5x timeout must become Unresponsive");
    end Test_Registered_Idle_2_5x_Becomes_Unresponsive;
 
@@ -110,12 +113,13 @@ package body Podmander.Controller.Agent.Liveness_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Seed_Agent (D, "a2", Registered, Clock - Idle_Lost);
-      Liveness.Check_Timeouts (D, Agent_Timeout);
+      Seed_Agent (D, Agents, "a2", Registered, Clock - Idle_Lost);
+      Liveness.Check_Timeouts (Agents, Agent_Timeout);
       Assert
-        (Get_State (D, "a2") = Lost,
+        (Get_State (Agents, "a2") = Lost,
          "Registered agent idle 3.5x timeout must become Lost");
    end Test_Registered_Idle_3_5x_Becomes_Lost;
 
@@ -124,12 +128,13 @@ package body Podmander.Controller.Agent.Liveness_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Seed_Agent (D, "a3", Unresponsive, Clock - Idle_Lost);
-      Liveness.Check_Timeouts (D, Agent_Timeout);
+      Seed_Agent (D, Agents, "a3", Unresponsive, Clock - Idle_Lost);
+      Liveness.Check_Timeouts (Agents, Agent_Timeout);
       Assert
-        (Get_State (D, "a3") = Lost,
+        (Get_State (Agents, "a3") = Lost,
          "Unresponsive agent idle 3.5x timeout must become Lost");
    end Test_Unresponsive_Idle_3_5x_Becomes_Lost;
 
@@ -138,12 +143,13 @@ package body Podmander.Controller.Agent.Liveness_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Seed_Agent (D, "a4", Unresponsive, Clock - Idle_Unresponsive);
-      Liveness.Check_Timeouts (D, Agent_Timeout);
+      Seed_Agent (D, Agents, "a4", Unresponsive, Clock - Idle_Unresponsive);
+      Liveness.Check_Timeouts (Agents, Agent_Timeout);
       Assert
-        (Get_State (D, "a4") = Unresponsive,
+        (Get_State (Agents, "a4") = Unresponsive,
          "Unresponsive agent idle 2.5x timeout must stay Unresponsive");
    end Test_Unresponsive_Idle_2_5x_Stays_Unresponsive;
 
@@ -152,12 +158,13 @@ package body Podmander.Controller.Agent.Liveness_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Seed_Agent (D, "a5", Registered, Clock);
-      Liveness.Check_Timeouts (D, Agent_Timeout);
+      Seed_Agent (D, Agents, "a5", Registered, Clock);
+      Liveness.Check_Timeouts (Agents, Agent_Timeout);
       Assert
-        (Get_State (D, "a5") = Registered,
+        (Get_State (Agents, "a5") = Registered,
          "Fresh Registered agent must stay Registered");
    end Test_Registered_Fresh_Stays_Registered;
 
@@ -165,11 +172,13 @@ package body Podmander.Controller.Agent.Liveness_Tests is
    procedure Test_Lost_Stays_Lost (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Seed_Agent (D, "a6", Lost, Clock - Idle_Lost);
-      Liveness.Check_Timeouts (D, Agent_Timeout);
-      Assert (Get_State (D, "a6") = Lost, "Already Lost agent must stay Lost");
+      Seed_Agent (D, Agents, "a6", Lost, Clock - Idle_Lost);
+      Liveness.Check_Timeouts (Agents, Agent_Timeout);
+      Assert
+        (Get_State (Agents, "a6") = Lost, "Already Lost agent must stay Lost");
    end Test_Lost_Stays_Lost;
 
    --  Test 7: Empty agent set is a no-op
@@ -177,9 +186,10 @@ package body Podmander.Controller.Agent.Liveness_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Liveness.Check_Timeouts (D, Agent_Timeout);
+      Liveness.Check_Timeouts (Agents, Agent_Timeout);
    --  Reaching here without exception is the test.
    end Test_Check_Timeouts_Empty_Is_Noop;
 
@@ -192,12 +202,13 @@ package body Podmander.Controller.Agent.Liveness_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Seed_Agent (D, "b1", Registered, Clock);
-      Liveness.Recover (D);
+      Seed_Agent (D, Agents, "b1", Registered, Clock);
+      Liveness.Recover (Agents);
       Assert
-        (Get_State (D, "b1") = Unresponsive,
+        (Get_State (Agents, "b1") = Unresponsive,
          "Recover must set Registered agents to Unresponsive");
    end Test_Recover_Registered_Becomes_Unresponsive;
 
@@ -206,12 +217,13 @@ package body Podmander.Controller.Agent.Liveness_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Seed_Agent (D, "b2", Unresponsive, Clock);
-      Liveness.Recover (D);
+      Seed_Agent (D, Agents, "b2", Unresponsive, Clock);
+      Liveness.Recover (Agents);
       Assert
-        (Get_State (D, "b2") = Unresponsive,
+        (Get_State (Agents, "b2") = Unresponsive,
          "Recover must leave Unresponsive agents Unresponsive");
    end Test_Recover_Unresponsive_Stays_Unresponsive;
 
@@ -220,12 +232,14 @@ package body Podmander.Controller.Agent.Liveness_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Seed_Agent (D, "b3", Lost, Clock);
-      Liveness.Recover (D);
+      Seed_Agent (D, Agents, "b3", Lost, Clock);
+      Liveness.Recover (Agents);
       Assert
-        (Get_State (D, "b3") = Lost, "Recover must not change Lost agents");
+        (Get_State (Agents, "b3") = Lost,
+         "Recover must not change Lost agents");
    end Test_Recover_Lost_Stays_Lost;
 
    --  Test 11: Empty agent set is a no-op
@@ -233,9 +247,10 @@ package body Podmander.Controller.Agent.Liveness_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
    begin
-      Liveness.Recover (D);
+      Liveness.Recover (Agents);
    --  Reaching here without exception is the test.
    end Test_Recover_Empty_Is_Noop;
 

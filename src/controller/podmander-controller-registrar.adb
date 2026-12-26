@@ -4,12 +4,13 @@
 with Ada.Calendar;
 with Ada.Strings.Unbounded;
 with Podmander.Controller.Service;
-with Podmander.Controller.Service.Repository;
+with Podmander.Database;
 
 package body Podmander.Controller.Registrar is
 
    use Ada.Calendar;
    use Ada.Strings.Unbounded;
+   use Podmander.Database;
 
    function To_Service_Version
      (ASD        : Service_Definition;
@@ -41,8 +42,8 @@ package body Podmander.Controller.Registrar is
    --------------
 
    function Register
-     (DB : in out DB_Handle; ASD : Podmander.Config.Service_Definition)
-      return Register_Result
+     (Services : Repository.Service.Service_Repository;
+      ASD      : Podmander.Config.Service_Definition) return Register_Result
    is
       Name        : constant String := To_String (ASD.Service_Name);
       Svc         : Podmander.Controller.Service.Service;
@@ -50,14 +51,13 @@ package body Podmander.Controller.Registrar is
       SV          : Podmander.Controller.Service_Version;
    begin
       -- Step 1: Create or get existing service row
-      Svc := Podmander.Controller.Service.Repository.Create (DB, Name);
+      Svc := Services.Create (Name);
 
       -- Step 2: Determine next version number
       begin
          declare
             Latest : constant Podmander.Controller.Service_Version :=
-              Podmander.Controller.Service.Repository.Get_Latest_Version
-                (DB, Svc.Id);
+              Services.Get_Latest_Version (Svc.Id);
          begin
             Version_Num := Latest.Version + 1;
          end;
@@ -80,7 +80,7 @@ package body Podmander.Controller.Registrar is
 
       -- Step 4: Persist the version
       begin
-         Podmander.Controller.Service.Repository.Create_Version (DB, SV);
+         Services.Create_Version (SV);
       exception
          when Podmander.Database.Database_Error =>
             return (Ok => False, Version => SV, Error => Database_Error);

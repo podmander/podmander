@@ -7,7 +7,8 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 with Podmander.Config.Parser;
 with Podmander.Controller;
-with Podmander.Controller.Service.Repository;
+with Podmander.Controller.Repository.Service;
+with Podmander.Controller.Service;
 with Podmander.Controller.Stack_Submission;
 with Podmander.Database;
 with Podmander.Generators.Quadlet;
@@ -19,7 +20,7 @@ package body Podmander.Ingress_Tests is
 
    package Parser renames Podmander.Config.Parser;
    package DB renames Podmander.Database;
-   package Repo renames Podmander.Controller.Service.Repository;
+   package Repo renames Podmander.Controller.Repository.Service;
    package Submission renames Podmander.Controller.Stack_Submission;
 
    type Forgejo_205_Test is new AUnit.Test_Cases.Test_Case with null record;
@@ -382,13 +383,14 @@ package body Podmander.Ingress_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
-      Result  : constant Submission.Submission_Result :=
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      Result   : constant Submission.Submission_Result :=
         Submission.Submit (D, Valid_Ingress_TOML);
-      Service : constant Podmander.Controller.Service.Service :=
-        Repo.Get_By_Name (D, "web");
-      Version : constant Podmander.Controller.Service_Version :=
-        Repo.Get_Version (D, Service.Id, 1);
+      Service  : constant Podmander.Controller.Service.Service :=
+        Services.Get_By_Name ("web");
+      Version  : constant Podmander.Controller.Service_Version :=
+        Services.Get_Version (Service.Id, 1);
    begin
       Assert (Result.Ok, "valid ingress submission should succeed");
       Assert
@@ -409,7 +411,7 @@ package body Podmander.Ingress_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D          : DB.DB_Handle := DB.Open (":memory:");
+      D          : aliased DB.DB_Handle := DB.Open (":memory:");
       First      : constant Submission.Submission_Result :=
         Submission.Submit (D, Valid_Ingress_TOML);
       Same_Host  : constant Submission.Submission_Result :=

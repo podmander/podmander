@@ -10,11 +10,11 @@ with Ada.Strings.Unbounded;
 with AUnit.Assertions;
 with AUnit.Test_Cases;
 with Podmander.Controller;
-with Podmander.Controller.Agent.Repository;
+with Podmander.Controller.Repository.Agent;
 with Podmander.Controller.Message_Handlers;
-with Podmander.Controller.Node.Repository;
+with Podmander.Controller.Repository.Node;
+with Podmander.Controller.Repository.Service;
 with Podmander.Controller.Service;
-with Podmander.Controller.Service.Repository;
 with Podmander.Controller.Stack_Submission;
 with Podmander.Database;
 with Podmander.Enrollment;
@@ -37,8 +37,9 @@ package body Podmander.Controller_Tests is
    use AUnit.Assertions;
    use Podmander.Types;
 
-   package Svc_Repo renames Podmander.Controller.Service.Repository;
-   package Node_Repo renames Podmander.Controller.Node.Repository;
+   package Svc_Repo renames Podmander.Controller.Repository.Service;
+   package Agent_Repo renames Podmander.Controller.Repository.Agent;
+   package Node_Repo renames Podmander.Controller.Repository.Node;
 
    type Controller_Test is new AUnit.Test_Cases.Test_Case with null record;
 
@@ -424,14 +425,15 @@ package body Podmander.Controller_Tests is
    begin
       -- Phase 1: Open DB, register an agent, close (handle auto-finalized)
       declare
-         D       : Podmander.Database.DB_Handle :=
+         D       : aliased Podmander.Database.DB_Handle :=
            Podmander.Database.Open (DB_Path);
+         Agents  : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
+         Nodes   : constant Node_Repo.Node_Repository := Node_Repo.Bind (D);
          Node_Id : constant Node_Id_Type :=
-           Node_Repo.Create_Or_Get (D, "persisted-agent");
+           Nodes.Create_Or_Get ("persisted-agent");
       begin
-         Podmander.Controller.Agent.Repository.Register
-           (D,
-            (Id            => 0,
+         Agents.Register
+           ((Id            => 0,
              Name          => To_Unbounded_String ("persisted-agent"),
              Connection_Id => To_Unbounded_String ("node-001"),
              State         => Podmander.Types.Registered,
@@ -441,9 +443,11 @@ package body Podmander.Controller_Tests is
 
       -- Phase 2: Open same DB (simulating controller restart), load agents
       declare
-         D : Podmander.Database.DB_Handle := Podmander.Database.Open (DB_Path);
+         D      : aliased Podmander.Database.DB_Handle :=
+           Podmander.Database.Open (DB_Path);
+         Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
       begin
-         Loaded := Podmander.Controller.Agent.Repository.Load_All (D);
+         Loaded := Agents.Load_All;
       end;
 
       -- Verify the persisted agent was loaded
@@ -568,8 +572,10 @@ package body Podmander.Controller_Tests is
    begin
       H.Handle_Registration_Request (Req);
       declare
+         Agents     : constant Agent_Repo.Agent_Repository :=
+           Agent_Repo.Bind (Ctrl.DB);
          All_Agents : constant Podmander.Types.Agent_Maps.Map :=
-           Podmander.Controller.Agent.Repository.Load_All (Ctrl.DB);
+           Agents.Load_All;
       begin
          Assert (All_Agents.Contains ("web-1"), "Expected agent web-1 in DB");
       end;
@@ -582,11 +588,13 @@ package body Podmander.Controller_Tests is
       pragma Unreferenced (T);
       use type Ada.Calendar.Time;
       Ctrl    : aliased Podmander.Controller.Controller_Instance := Make_Ctrl;
+      Agents  : constant Agent_Repo.Agent_Repository :=
+        Agent_Repo.Bind (Ctrl.DB);
       H       : Podmander.Controller.Message_Handlers.Controller_Handler :=
         Make_Handler (Ctrl'Access, "node-xyz");
       Past    : constant Ada.Calendar.Time := Ada.Calendar.Clock - 60.0;
-      Node_Id : constant Node_Id_Type :=
-        Node_Repo.Create_Or_Get (Ctrl.DB, "web-1");
+      Nodes   : constant Node_Repo.Node_Repository := Node_Repo.Bind (Ctrl.DB);
+      Node_Id : constant Node_Id_Type := Nodes.Create_Or_Get ("web-1");
       Info    : constant Podmander.Types.Agent_Info :=
         (Id            => 0,
          Name          => To_Unbounded_String ("web-1"),
@@ -598,11 +606,10 @@ package body Podmander.Controller_Tests is
         (Connection_Id => To_Unbounded_String ("node-xyz"),
          Timestamp     => Ada.Calendar.Clock);
    begin
-      Podmander.Controller.Agent.Repository.Register (Ctrl.DB, Info);
+      Agents.Register (Info);
       H.Handle_Heartbeat (HB);
       declare
-         Loaded : constant Podmander.Types.Agent_Maps.Map :=
-           Podmander.Controller.Agent.Repository.Load_All (Ctrl.DB);
+         Loaded : constant Podmander.Types.Agent_Maps.Map := Agents.Load_All;
          Cur    : constant Podmander.Types.Agent_Maps.Cursor :=
            Loaded.Find ("web-1");
       begin
@@ -629,8 +636,9 @@ package body Podmander.Controller_Tests is
    begin
       H.Handle_Heartbeat (HB);
       declare
-         Loaded : constant Podmander.Types.Agent_Maps.Map :=
-           Podmander.Controller.Agent.Repository.Load_All (Ctrl.DB);
+         Agents : constant Agent_Repo.Agent_Repository :=
+           Agent_Repo.Bind (Ctrl.DB);
+         Loaded : constant Podmander.Types.Agent_Maps.Map := Agents.Load_All;
       begin
          Assert
            (Natural (Loaded.Length) = 0,
@@ -646,10 +654,12 @@ package body Podmander.Controller_Tests is
       pragma Unreferenced (T);
       use type Ada.Calendar.Time;
       Ctrl    : aliased Podmander.Controller.Controller_Instance := Make_Ctrl;
+      Agents  : constant Agent_Repo.Agent_Repository :=
+        Agent_Repo.Bind (Ctrl.DB);
       H       : Podmander.Controller.Message_Handlers.Controller_Handler :=
         Make_Handler (Ctrl'Access, "lost-node");
-      Node_Id : constant Node_Id_Type :=
-        Node_Repo.Create_Or_Get (Ctrl.DB, "web-1");
+      Nodes   : constant Node_Repo.Node_Repository := Node_Repo.Bind (Ctrl.DB);
+      Node_Id : constant Node_Id_Type := Nodes.Create_Or_Get ("web-1");
       Info    : constant Podmander.Types.Agent_Info :=
         (Id            => 0,
          Name          => To_Unbounded_String ("web-1"),
@@ -661,11 +671,10 @@ package body Podmander.Controller_Tests is
         (Connection_Id => To_Unbounded_String ("lost-node"),
          Timestamp     => Ada.Calendar.Clock);
    begin
-      Podmander.Controller.Agent.Repository.Register (Ctrl.DB, Info);
+      Agents.Register (Info);
       H.Handle_Heartbeat (HB);
       declare
-         Loaded : constant Podmander.Types.Agent_Maps.Map :=
-           Podmander.Controller.Agent.Repository.Load_All (Ctrl.DB);
+         Loaded : constant Podmander.Types.Agent_Maps.Map := Agents.Load_All;
          Cur    : constant Podmander.Types.Agent_Maps.Cursor :=
            Loaded.Find ("web-1");
       begin
@@ -801,8 +810,10 @@ package body Podmander.Controller_Tests is
       H.Handle_Stack_Submission (Cmd);
       -- Verify the service was registered in the DB
       declare
-         Svc : constant Podmander.Controller.Service.Service :=
-           Svc_Repo.Get_By_Name (Ctrl.DB, "web");
+         Services : constant Svc_Repo.Service_Repository :=
+           Svc_Repo.Bind (Ctrl.DB);
+         Svc      : constant Podmander.Controller.Service.Service :=
+           Services.Get_By_Name ("web");
          pragma Unreferenced (Svc);
       begin
          null;  --  Get_By_Name raises Database_Error if not found
@@ -836,8 +847,10 @@ package body Podmander.Controller_Tests is
       H.Handle_Stack_Submission (Cmd);
       -- Verify no service was registered in the DB
       declare
-         Svc : constant Podmander.Controller.Service.Service :=
-           Svc_Repo.Get_By_Name (Ctrl.DB, "web");
+         Services : constant Svc_Repo.Service_Repository :=
+           Svc_Repo.Bind (Ctrl.DB);
+         Svc      : constant Podmander.Controller.Service.Service :=
+           Services.Get_By_Name ("web");
          pragma Unreferenced (Svc);
       begin
          Assert (False, "Expected no service registered with wrong secret");
@@ -867,8 +880,10 @@ package body Podmander.Controller_Tests is
       H.Handle_Stack_Submission (Cmd);
       -- Verify no service was registered (parse failed)
       declare
-         Svc : constant Podmander.Controller.Service.Service :=
-           Svc_Repo.Get_By_Name (Ctrl.DB, "web");
+         Services : constant Svc_Repo.Service_Repository :=
+           Svc_Repo.Bind (Ctrl.DB);
+         Svc      : constant Podmander.Controller.Service.Service :=
+           Services.Get_By_Name ("web");
          pragma Unreferenced (Svc);
       begin
          Assert (False, "Expected no service registered with invalid TOML");

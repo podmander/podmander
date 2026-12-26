@@ -4,11 +4,19 @@
 with Ada.Strings.Unbounded;
 with Podmander.Database.Time_Utils;
 
-package body Podmander.Controller.Agent.Repository is
+package body Podmander.Controller.Repository.Agent is
 
    use Ada.Strings.Unbounded;
+   use Podmander.Database;
    use Podmander.Database.Time_Utils;
    use Podmander.Types;
+
+   function Bind
+     (Connection : aliased in out Database.DB_Handle) return Agent_Repository
+   is
+   begin
+      return Bound : Agent_Repository (Connection'Access);
+   end Bind;
 
    -- State conversion (DB uses lowercase, Ada uses Mixed_Case)
 
@@ -44,11 +52,11 @@ package body Podmander.Controller.Agent.Repository is
    ---------------
 
    procedure Register
-     (DB : in out DB_Handle; Agent : Podmander.Types.Agent_Info)
+     (Self : Agent_Repository; Agent : Podmander.Types.Agent_Info)
    is
       QH : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "INSERT INTO agents (name, connection_id, state, last_seen, node_id) "
            & "VALUES (?, ?, ?, ?, ?)");
    begin
@@ -66,17 +74,18 @@ package body Podmander.Controller.Agent.Repository is
    -- Touch --
    -----------
 
-   procedure Touch (DB : in out DB_Handle; Agent : Podmander.Types.Agent_Info)
+   procedure Touch
+     (Self : Agent_Repository; Agent : Podmander.Types.Agent_Info)
    is
       QH : Query_Handle :=
-        Prepare (DB, "UPDATE agents SET last_seen = ? WHERE name = ?");
+        Prepare (Self, "UPDATE agents SET last_seen = ? WHERE name = ?");
    begin
       Bind_Text (QH, 1, Time_To_ISO8601 (Agent.Last_Seen));
       Bind_Text (QH, 2, To_String (Agent.Name));
       while Step (QH) loop
          null;  --  UPDATE returns no rows
       end loop;
-      if Changes (DB) = 0 then
+      if Changes (Self) = 0 then
          raise Database_Error
            with
              Format_Error
@@ -93,17 +102,17 @@ package body Podmander.Controller.Agent.Repository is
    ---------------
 
    procedure Set_State
-     (DB : in out DB_Handle; Agent : Podmander.Types.Agent_Info)
+     (Self : Agent_Repository; Agent : Podmander.Types.Agent_Info)
    is
       QH : Query_Handle :=
-        Prepare (DB, "UPDATE agents SET state = ? WHERE name = ?");
+        Prepare (Self, "UPDATE agents SET state = ? WHERE name = ?");
    begin
       Bind_Text (QH, 1, State_To_String (Agent.State));
       Bind_Text (QH, 2, To_String (Agent.Name));
       while Step (QH) loop
          null;  --  UPDATE returns no rows
       end loop;
-      if Changes (DB) = 0 then
+      if Changes (Self) = 0 then
          raise Database_Error
            with
              Format_Error
@@ -120,11 +129,11 @@ package body Podmander.Controller.Agent.Repository is
    --------------
 
    function Load_All
-     (DB : in out DB_Handle) return Podmander.Types.Agent_Maps.Map
+     (Self : Agent_Repository) return Podmander.Types.Agent_Maps.Map
    is
       QH  : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "SELECT id, name, connection_id, state, last_seen, node_id FROM agents");
       Map : Podmander.Types.Agent_Maps.Map;
       Rec : Agent_Info;
@@ -145,9 +154,10 @@ package body Podmander.Controller.Agent.Repository is
    -- Remove --
    -------------
 
-   procedure Remove (DB : in out DB_Handle; Agent : Podmander.Types.Agent_Info)
+   procedure Remove
+     (Self : Agent_Repository; Agent : Podmander.Types.Agent_Info)
    is
-      QH : Query_Handle := Prepare (DB, "DELETE FROM agents WHERE name = ?");
+      QH : Query_Handle := Prepare (Self, "DELETE FROM agents WHERE name = ?");
    begin
       Bind_Text (QH, 1, To_String (Agent.Name));
       while Step (QH) loop
@@ -156,4 +166,4 @@ package body Podmander.Controller.Agent.Repository is
    -- No-op if agent does not exist  -- no error raised
    end Remove;
 
-end Podmander.Controller.Agent.Repository;
+end Podmander.Controller.Repository.Agent;

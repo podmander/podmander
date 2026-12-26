@@ -6,11 +6,19 @@ with Ada.Strings.Unbounded;
 with Podmander.Controller.Service.Json_Utils;
 with Podmander.Database.Time_Utils;
 
-package body Podmander.Controller.Service.Repository is
+package body Podmander.Controller.Repository.Service is
 
    use Ada.Strings.Unbounded;
+   use Podmander.Database;
    use Podmander.Database.Time_Utils;
    use Podmander.Controller.Service.Json_Utils;
+
+   function Bind
+     (Connection : aliased in out Database.DB_Handle) return Service_Repository
+   is
+   begin
+      return Bound : Service_Repository (Connection'Access);
+   end Bind;
 
    --------------
    -- Query row
@@ -54,11 +62,14 @@ package body Podmander.Controller.Service.Repository is
    -- Create --
    ------------
 
-   function Create (DB : in out DB_Handle; Name : String) return Service is
+   function Create
+     (Self : Service_Repository; Name : String)
+      return Podmander.Controller.Service.Service
+   is
       QH  : Query_Handle :=
-        Prepare (DB, "INSERT OR IGNORE INTO services (name) VALUES (?)");
+        Prepare (Self, "INSERT OR IGNORE INTO services (name) VALUES (?)");
       SEL : Query_Handle :=
-        Prepare (DB, "SELECT id, name FROM services WHERE name = ?");
+        Prepare (Self, "SELECT id, name FROM services WHERE name = ?");
    begin
       Bind_Text (QH, 1, Name);
       while Step (QH) loop
@@ -86,10 +97,12 @@ package body Podmander.Controller.Service.Repository is
    -- Get_By_Name --
    -----------------
 
-   function Get_By_Name (DB : in out DB_Handle; Name : String) return Service
+   function Get_By_Name
+     (Self : Service_Repository; Name : String)
+      return Podmander.Controller.Service.Service
    is
       QH : Query_Handle :=
-        Prepare (DB, "SELECT id, name FROM services WHERE name = ?");
+        Prepare (Self, "SELECT id, name FROM services WHERE name = ?");
    begin
       Bind_Text (QH, 1, Name);
       if Step (QH) then
@@ -111,11 +124,11 @@ package body Podmander.Controller.Service.Repository is
    ---------------
 
    function Get_By_Id
-     (DB : in out DB_Handle; Id : Podmander.Controller.Service_Id_Type)
-      return Service
+     (Self : Service_Repository; Id : Podmander.Controller.Service_Id_Type)
+      return Podmander.Controller.Service.Service
    is
       QH : Query_Handle :=
-        Prepare (DB, "SELECT id, name FROM services WHERE id = ?");
+        Prepare (Self, "SELECT id, name FROM services WHERE id = ?");
    begin
       Bind_Int (QH, 1, Integer (Id));
       if Step (QH) then
@@ -140,11 +153,12 @@ package body Podmander.Controller.Service.Repository is
    --------------------
 
    procedure Create_Version
-     (DB : in out DB_Handle; Version : Podmander.Controller.Service_Version)
+     (Self    : Service_Repository;
+      Version : Podmander.Controller.Service_Version)
    is
       QH : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "INSERT INTO service_versions "
            & "(service_id, version, image, env, ports, named_ports, "
            & "ingress_host, ingress_port_name, volumes, description, "
@@ -179,14 +193,14 @@ package body Podmander.Controller.Service.Repository is
    -----------------
 
    function Get_Version
-     (DB         : in out DB_Handle;
+     (Self       : Service_Repository;
       Service_Id : Podmander.Controller.Service_Id_Type;
       Version    : Podmander.Controller.Service_Version_Type)
       return Podmander.Controller.Service_Version
    is
       QH : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "SELECT id, service_id, version, image, env, ports, named_ports, "
            & "ingress_host, ingress_port_name, volumes, description, "
            & "wanted_by, created_at "
@@ -219,12 +233,13 @@ package body Podmander.Controller.Service.Repository is
    ------------------------
 
    function Get_Latest_Version
-     (DB : in out DB_Handle; Service_Id : Podmander.Controller.Service_Id_Type)
+     (Self       : Service_Repository;
+      Service_Id : Podmander.Controller.Service_Id_Type)
       return Podmander.Controller.Service_Version
    is
       QH : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "SELECT id, service_id, version, image, env, ports, named_ports, "
            & "ingress_host, ingress_port_name, volumes, description, "
            & "wanted_by, created_at "
@@ -249,4 +264,4 @@ package body Podmander.Controller.Service.Repository is
       end if;
    end Get_Latest_Version;
 
-end Podmander.Controller.Service.Repository;
+end Podmander.Controller.Repository.Service;

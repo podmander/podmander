@@ -19,7 +19,8 @@ package Podmander.Controller.Stack_Submission is
    end record;
 
    function Submit
-     (DB : in out DB_Handle; TOML_Content : String) return Submission_Result;
+     (DB : aliased in out DB_Handle; TOML_Content : String)
+      return Submission_Result;
    --  Submit a stack for deployment:
    --  1. Parse the TOML content into a Service_Definition
    --  2. Register the service and create a version

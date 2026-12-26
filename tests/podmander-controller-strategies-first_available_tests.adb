@@ -5,8 +5,8 @@ with AUnit.Assertions;
 with AUnit.Test_Cases;
 with Ada.Calendar;
 with Ada.Strings.Unbounded;
-with Podmander.Controller.Agent.Repository;
-with Podmander.Controller.Node.Repository;
+with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Node;
 with Podmander.Controller.Strategies.First_Available;
 with Podmander.Database;
 with Podmander.Types;
@@ -19,8 +19,8 @@ package body Podmander.Controller.Strategies.First_Available_Tests is
    use Podmander.Types;
 
    package DB renames Podmander.Database;
-   package Agent_Repo renames Podmander.Controller.Agent.Repository;
-   package Node_Repo renames Podmander.Controller.Node.Repository;
+   package Agent_Repo renames Podmander.Controller.Repository.Agent;
+   package Node_Repo renames Podmander.Controller.Repository.Node;
    package FA renames Podmander.Controller.Strategies.First_Available;
 
    type Strategy_Test is new AUnit.Test_Cases.Test_Case with null record;
@@ -35,12 +35,13 @@ package body Podmander.Controller.Strategies.First_Available_Tests is
    --  Register an agent; if State differs from Registered, update it after
    --  registration so the DB row has the requested state.
    procedure Seed_Agent
-     (Handle : in out DB.DB_Handle;
+     (Handle : aliased in out DB.DB_Handle;
+      Agents : Agent_Repo.Agent_Repository;
       Name   : String;
       State  : Agent_State := Registered)
    is
-      Node_Id : constant Node_Id_Type :=
-        Node_Repo.Create_Or_Get (Handle, Name);
+      Nodes   : constant Node_Repo.Node_Repository := Node_Repo.Bind (Handle);
+      Node_Id : constant Node_Id_Type := Nodes.Create_Or_Get (Name);
       Info    : constant Agent_Info :=
         (Id            => 0,
          Name          => To_Unbounded_String (Name),
@@ -49,15 +50,14 @@ package body Podmander.Controller.Strategies.First_Available_Tests is
          Last_Seen     => Clock,
          Node_Id       => Node_Id);
    begin
-      Agent_Repo.Register (Handle, Info);
+      Agents.Register (Info);
       if State /= Registered then
          declare
-            All_Agents : constant Agent_Maps.Map :=
-              Agent_Repo.Load_All (Handle);
+            All_Agents : constant Agent_Maps.Map := Agents.Load_All;
             Modified   : Agent_Info := All_Agents.Element (Name);
          begin
             Modified.State := State;
-            Agent_Repo.Set_State (Handle, Modified);
+            Agents.Set_State (Modified);
          end;
       end if;
    end Seed_Agent;
@@ -70,12 +70,13 @@ package body Podmander.Controller.Strategies.First_Available_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
       Result : Podmander.Controller.Node_Option;
    begin
       Result :=
         FA.Instance.Select_Node
-          (DB             => D,
+          (Agents         => Agents,
            Service_Id     => Podmander.Controller.Service_Id_Type'First,
            Target_Version => Podmander.Controller.Service_Version_Type'First);
       Assert (not Result.Present, "No agents should return Present => False");
@@ -89,13 +90,14 @@ package body Podmander.Controller.Strategies.First_Available_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
       Result : Podmander.Controller.Node_Option;
    begin
-      Seed_Agent (D, "agent-1");
+      Seed_Agent (D, Agents, "agent-1");
       Result :=
         FA.Instance.Select_Node
-          (DB             => D,
+          (Agents         => Agents,
            Service_Id     => Podmander.Controller.Service_Id_Type'First,
            Target_Version => Podmander.Controller.Service_Version_Type'First);
       Assert
@@ -111,14 +113,15 @@ package body Podmander.Controller.Strategies.First_Available_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
       Result : Podmander.Controller.Node_Option;
    begin
-      Seed_Agent (D, "agent-1");
-      Seed_Agent (D, "agent-2");
+      Seed_Agent (D, Agents, "agent-1");
+      Seed_Agent (D, Agents, "agent-2");
       Result :=
         FA.Instance.Select_Node
-          (DB             => D,
+          (Agents         => Agents,
            Service_Id     => Podmander.Controller.Service_Id_Type'First,
            Target_Version => Podmander.Controller.Service_Version_Type'First);
       Assert
@@ -135,13 +138,14 @@ package body Podmander.Controller.Strategies.First_Available_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
       Result : Podmander.Controller.Node_Option;
    begin
-      Seed_Agent (D, "agent-1", Podmander.Types.Unresponsive);
+      Seed_Agent (D, Agents, "agent-1", Podmander.Types.Unresponsive);
       Result :=
         FA.Instance.Select_Node
-          (DB             => D,
+          (Agents         => Agents,
            Service_Id     => Podmander.Controller.Service_Id_Type'First,
            Target_Version => Podmander.Controller.Service_Version_Type'First);
       Assert

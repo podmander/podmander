@@ -21,6 +21,9 @@ Key forces:
 
 ### 1. Package structure: Repository pattern alongside domain
 
+See [ADR-0046](0046-bound-controller-repositories.md) for the package and
+type hierarchy introduced for the Service repository.
+
 Each entity's persistence lives in a `Repository` child package alongside its domain logic, not centralized under a `Database` package. This follows the Repository pattern common in Go and Rust projects that avoid ORMs: per-entity data access modules sit next to the entity they serve, while cross-cutting concerns (connection lifecycle, migrations) stay centralized.
 
 ```

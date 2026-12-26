@@ -12,7 +12,7 @@ package Podmander.Controller.Strategies.First_Available is
    overriding
    function Select_Node
      (Strategy       : First_Available_Strategy;
-      DB             : in out DB_Handle;
+      Agents         : Repository.Agent.Agent_Repository;
       Service_Id     : Service_Id_Type;
       Target_Version : Service_Version_Type) return Node_Option;
 

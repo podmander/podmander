@@ -12,13 +12,13 @@ with Podmander.Database;
 package Podmander.Controller.Supervisor is
 
    procedure Tick
-     (DB   : in out Podmander.Database.DB_Handle;
+     (DB   : aliased in out Podmander.Database.DB_Handle;
       Chan : in out Podmander.Control_Channel.Channel);
    --  One reconciliation pass over the Service Catalog: schedule unscheduled
    --  entries (First_Available strategy), then deploy pending ones, sending a
    --  Deployment_Command through Chan to the assigned node's registered agent.
 
-   procedure Recover (DB : in out Podmander.Database.DB_Handle);
+   procedure Recover (DB : aliased in out Podmander.Database.DB_Handle);
    --  Startup convergence: reset catalog entries left In_Progress by a
    --  previous crashed controller back to Pending so they are redeployed.
    --  Call once before the poll loop begins.

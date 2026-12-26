@@ -3,7 +3,7 @@
 
 with AUnit.Assertions;
 with AUnit.Test_Cases;
-with Podmander.Controller.Node.Repository;
+with Podmander.Controller.Repository.Node;
 with Podmander.Database;
 with Podmander.Types;
 
@@ -13,7 +13,7 @@ package body Podmander.Controller.Node.Repository_Tests is
    use Podmander.Types;
 
    package DB renames Podmander.Database;
-   package Repo renames Podmander.Controller.Node.Repository;
+   package Repo renames Podmander.Controller.Repository.Node;
 
    use type DB.Error_Kind;
 
@@ -31,8 +31,9 @@ package body Podmander.Controller.Node.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
-      Node_Id : constant Node_Id_Type := Repo.Create_Or_Get (D, "worker-01");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Nodes   : constant Repo.Node_Repository := Repo.Bind (D);
+      Node_Id : constant Node_Id_Type := Nodes.Create_Or_Get ("worker-01");
    begin
       Assert
         (Node_Id > 0,
@@ -44,9 +45,10 @@ package body Podmander.Controller.Node.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
-      Id_First  : constant Node_Id_Type := Repo.Create_Or_Get (D, "worker-02");
-      Id_Second : constant Node_Id_Type := Repo.Create_Or_Get (D, "worker-02");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Nodes     : constant Repo.Node_Repository := Repo.Bind (D);
+      Id_First  : constant Node_Id_Type := Nodes.Create_Or_Get ("worker-02");
+      Id_Second : constant Node_Id_Type := Nodes.Create_Or_Get ("worker-02");
    begin
       Assert
         (Id_First = Id_Second,
@@ -58,9 +60,10 @@ package body Podmander.Controller.Node.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D        : DB.DB_Handle := DB.Open (":memory:");
-      Id_Alpha : constant Node_Id_Type := Repo.Create_Or_Get (D, "alpha");
-      Id_Beta  : constant Node_Id_Type := Repo.Create_Or_Get (D, "beta");
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Nodes    : constant Repo.Node_Repository := Repo.Bind (D);
+      Id_Alpha : constant Node_Id_Type := Nodes.Create_Or_Get ("alpha");
+      Id_Beta  : constant Node_Id_Type := Nodes.Create_Or_Get ("beta");
    begin
       Assert
         (Id_Alpha /= Id_Beta,
@@ -74,10 +77,10 @@ package body Podmander.Controller.Node.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D          : DB.DB_Handle := DB.Open (":memory:");
-      Created_Id : constant Node_Id_Type :=
-        Repo.Create_Or_Get (D, "worker-03");
-      Loaded_Id  : constant Node_Id_Type := Repo.Load_By_Name (D, "worker-03");
+      D          : aliased DB.DB_Handle := DB.Open (":memory:");
+      Nodes      : constant Repo.Node_Repository := Repo.Bind (D);
+      Created_Id : constant Node_Id_Type := Nodes.Create_Or_Get ("worker-03");
+      Loaded_Id  : constant Node_Id_Type := Nodes.Load_By_Name ("worker-03");
    begin
       Assert
         (Loaded_Id = Created_Id,
@@ -89,12 +92,13 @@ package body Podmander.Controller.Node.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Nodes     : constant Repo.Node_Repository := Repo.Bind (D);
       Got_Error : Boolean := False;
    begin
       begin
          declare
-            Id : constant Node_Id_Type := Repo.Load_By_Name (D, "nonexistent");
+            Id : constant Node_Id_Type := Nodes.Load_By_Name ("nonexistent");
             pragma Unreferenced (Id);
          begin
             null;

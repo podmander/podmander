@@ -10,9 +10,12 @@ with AUnit.Assertions;
 with AUnit.Test_Cases;
 with Ada.Calendar;
 with Ada.Strings.Unbounded;
-with Podmander.Controller.Node.Repository;
+with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Node;
+with Podmander.Controller.Repository.Service;
+with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Controller.Scheduler;
-with Podmander.Controller.Service.Repository;
+with Podmander.Controller.Service;
 with Podmander.Controller.Strategies;
 with Podmander.Database;
 with Podmander.Types;
@@ -25,8 +28,10 @@ package body Podmander.Controller.Scheduler_Seam_Tests is
    use Podmander.Types;
 
    package DB renames Podmander.Database;
-   package Svc_Repo renames Podmander.Controller.Service.Repository;
-   package Node_Repo renames Podmander.Controller.Node.Repository;
+   package Agent_Repo renames Podmander.Controller.Repository.Agent;
+   package Svc_Repo renames Podmander.Controller.Repository.Service;
+   package Cat_Repo renames Podmander.Controller.Repository.Service_Catalog;
+   package Node_Repo renames Podmander.Controller.Repository.Node;
    package Scheduler renames Podmander.Controller.Scheduler;
    use Podmander.Controller.Strategies;
 
@@ -41,12 +46,12 @@ package body Podmander.Controller.Scheduler_Seam_Tests is
    overriding
    function Select_Node
      (Strategy       : Fixed_Node_Strategy;
-      DB             : in out Podmander.Database.DB_Handle;
+      Agents         : Agent_Repo.Agent_Repository;
       Service_Id     : Podmander.Controller.Service_Id_Type;
       Target_Version : Podmander.Controller.Service_Version_Type)
       return Podmander.Controller.Node_Option
    is
-      pragma Unreferenced (DB, Service_Id, Target_Version);
+      pragma Unreferenced (Agents, Service_Id, Target_Version);
    begin
       return (Present => True, Node_Id => Strategy.Fixed_Id);
    end Select_Node;
@@ -57,12 +62,12 @@ package body Podmander.Controller.Scheduler_Seam_Tests is
    overriding
    function Select_Node
      (Strategy       : No_Node_Strategy;
-      DB             : in out Podmander.Database.DB_Handle;
+      Agents         : Agent_Repo.Agent_Repository;
       Service_Id     : Podmander.Controller.Service_Id_Type;
       Target_Version : Podmander.Controller.Service_Version_Type)
       return Podmander.Controller.Node_Option
    is
-      pragma Unreferenced (Strategy, DB, Service_Id, Target_Version);
+      pragma Unreferenced (Strategy, Agents, Service_Id, Target_Version);
    begin
       return (Present => False);
    end Select_Node;
@@ -77,26 +82,30 @@ package body Podmander.Controller.Scheduler_Seam_Tests is
    procedure Register_Tests (T : in out Seam_Test);
 
    function Seed_Service
-     (Handle : in out DB.DB_Handle; Name : String)
+     (Handle : aliased in out DB.DB_Handle; Name : String)
       return Podmander.Controller.Service_Id_Type
    is
-      Svc_Rec : constant Podmander.Controller.Service.Service :=
-        Svc_Repo.Create (Handle, Name);
-      SV      : Podmander.Controller.Service_Version;
+      Services : constant Svc_Repo.Service_Repository :=
+        Svc_Repo.Bind (Handle);
+      Svc_Rec  : constant Podmander.Controller.Service.Service :=
+        Services.Create (Name);
+      SV       : Podmander.Controller.Service_Version;
    begin
       SV.Id := 0;
       SV.Service_Id := Svc_Rec.Id;
       SV.Version := 1;
       SV.Image := To_Unbounded_String ("test:latest");
       SV.Created_At := Clock;
-      Svc_Repo.Create_Version (Handle, SV);
+      Services.Create_Version (SV);
       return Svc_Rec.Id;
    end Seed_Service;
 
    function Seed_Node
-     (Handle : in out DB.DB_Handle; Name : String) return Node_Id_Type is
+     (Handle : aliased in out DB.DB_Handle; Name : String) return Node_Id_Type
+   is
+      Nodes : constant Node_Repo.Node_Repository := Node_Repo.Bind (Handle);
    begin
-      return Node_Repo.Create_Or_Get (Handle, Name);
+      return Nodes.Create_Or_Get (Name);
    end Seed_Node;
 
    -----------------------------------------------
@@ -107,7 +116,10 @@ package body Podmander.Controller.Scheduler_Seam_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D        : DB.DB_Handle := DB.Open (":memory:");
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents   : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
+      Catalog  : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
       Svc      : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "app");
       Node     : constant Node_Id_Type := Seed_Node (D, "node-1");
@@ -117,7 +129,8 @@ package body Podmander.Controller.Scheduler_Seam_Tests is
    begin
       Result :=
         Scheduler.Schedule
-          (DB             => D,
+          (Agents         => Agents,
+           Catalog        => Catalog,
            Service_Id     => Svc,
            Target_Version => 1,
            Strategy       => Strategy);
@@ -137,7 +150,10 @@ package body Podmander.Controller.Scheduler_Seam_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D        : DB.DB_Handle := DB.Open (":memory:");
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents   : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
+      Catalog  : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
       Svc      : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "app");
       Strategy : No_Node_Strategy;
@@ -145,7 +161,8 @@ package body Podmander.Controller.Scheduler_Seam_Tests is
    begin
       Result :=
         Scheduler.Schedule
-          (DB             => D,
+          (Agents         => Agents,
+           Catalog        => Catalog,
            Service_Id     => Svc,
            Target_Version => 1,
            Strategy       => Strategy);

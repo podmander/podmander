@@ -154,7 +154,7 @@ package Podmander.Controller is
    -- instance from Make_Listening_Controller.
    type Controller_Instance is tagged limited record
       Config      : Controller_Config;
-      DB          : Database.DB_Handle;
+      DB          : aliased Database.DB_Handle;
       Certificate : CZMQ.Certificates.Certificate;
       Channel     : Podmander.Control_Channel.Channel;
       Running     : Boolean := False;

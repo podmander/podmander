@@ -5,8 +5,8 @@ with AUnit.Assertions;
 with AUnit.Test_Cases;
 with Ada.Calendar;
 with Ada.Strings.Unbounded;
-with Podmander.Controller.Agent.Repository;
-with Podmander.Controller.Node.Repository;
+with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Node;
 with Podmander.Database;
 with Podmander.Database.Time_Utils;
 with Podmander.Types;
@@ -19,8 +19,8 @@ package body Podmander.Controller.Agent.Repository_Tests is
    use Podmander.Types;
 
    package DB renames Podmander.Database;
-   package Repo renames Podmander.Controller.Agent.Repository;
-   package Node_Repo renames Podmander.Controller.Node.Repository;
+   package Repo renames Podmander.Controller.Repository.Agent;
+   package Node_Repo renames Podmander.Controller.Repository.Node;
 
    use type DB.Error_Kind;
 
@@ -36,8 +36,13 @@ package body Podmander.Controller.Agent.Repository_Tests is
    --  Helper: create a node with the given machine name and return its id.
    --  Every agent must reference a valid node (FK constraint).
    function Seed_Node
-     (D : in out DB.DB_Handle; Machine_Name : String) return Node_Id_Type
-   is (Node_Repo.Create_Or_Get (D, Machine_Name));
+     (D : aliased in out DB.DB_Handle; Machine_Name : String)
+      return Node_Id_Type
+   is
+      Nodes : constant Node_Repo.Node_Repository := Node_Repo.Bind (D);
+   begin
+      return Nodes.Create_Or_Get (Machine_Name);
+   end Seed_Node;
 
    function Format_Time (T : Ada.Calendar.Time) return String
    renames Podmander.Database.Time_Utils.Time_To_ISO8601;
@@ -50,7 +55,8 @@ package body Podmander.Controller.Agent.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents  : constant Repo.Agent_Repository := Repo.Bind (D);
       Node_Id : constant Node_Id_Type := Seed_Node (D, "test-agent");
       Now     : constant Ada.Calendar.Time := Ada.Calendar.Clock;
       Info    : constant Agent_Info :=
@@ -64,8 +70,8 @@ package body Podmander.Controller.Agent.Repository_Tests is
       Cur     : Podmander.Types.Agent_Maps.Cursor;
       Loaded  : Agent_Info;
    begin
-      Repo.Register (D, Info);
-      Map := Repo.Load_All (D);
+      Agents.Register (Info);
+      Map := Agents.Load_All;
       Assert
         (Natural (Map.Length) = 1, "Should have one agent after register");
       Cur := Map.Find ("test-agent");
@@ -93,7 +99,8 @@ package body Podmander.Controller.Agent.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents    : constant Repo.Agent_Repository := Repo.Bind (D);
       Node_Id   : constant Node_Id_Type := Seed_Node (D, "dup-agent");
       Now       : constant Ada.Calendar.Time := Ada.Calendar.Clock;
       Info      : constant Agent_Info :=
@@ -105,9 +112,9 @@ package body Podmander.Controller.Agent.Repository_Tests is
          Node_Id       => Node_Id);
       Got_Error : Boolean := False;
    begin
-      Repo.Register (D, Info);
+      Agents.Register (Info);
       begin
-         Repo.Register (D, Info);
+         Agents.Register (Info);
       exception
          when E : DB.Database_Error =>
             declare
@@ -131,7 +138,8 @@ package body Podmander.Controller.Agent.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents  : constant Repo.Agent_Repository := Repo.Bind (D);
       Node_Id : constant Node_Id_Type := Seed_Node (D, "touch-agent");
       Now     : constant Ada.Calendar.Time := Ada.Calendar.Clock;
       Later   : constant Ada.Calendar.Time := Now + 60.0;
@@ -146,16 +154,15 @@ package body Podmander.Controller.Agent.Repository_Tests is
       Cur     : Podmander.Types.Agent_Maps.Cursor;
       Loaded  : Agent_Info;
    begin
-      Repo.Register (D, Info);
-      Repo.Touch
-        (D,
-         (Id            => 0,
+      Agents.Register (Info);
+      Agents.Touch
+        ((Id            => 0,
           Name          => To_Unbounded_String ("touch-agent"),
           Connection_Id => To_Unbounded_String ("node-001"),
           State         => Registered,
           Last_Seen     => Later,
           Node_Id       => Node_Id));
-      Map := Repo.Load_All (D);
+      Map := Agents.Load_All;
       Cur := Map.Find ("touch-agent");
       Assert
         (Podmander.Types.Agent_Maps.Has_Element (Cur),
@@ -174,14 +181,14 @@ package body Podmander.Controller.Agent.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents    : constant Repo.Agent_Repository := Repo.Bind (D);
       Now       : constant Ada.Calendar.Time := Ada.Calendar.Clock;
       Got_Error : Boolean := False;
    begin
       begin
-         Repo.Touch
-           (D,
-            (Id            => 0,
+         Agents.Touch
+           ((Id            => 0,
              Name          => To_Unbounded_String ("nonexistent"),
              Connection_Id => To_Unbounded_String (""),
              State         => Registered,
@@ -211,7 +218,8 @@ package body Podmander.Controller.Agent.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents  : constant Repo.Agent_Repository := Repo.Bind (D);
       Node_Id : constant Node_Id_Type := Seed_Node (D, "state-agent");
       Now     : constant Ada.Calendar.Time := Ada.Calendar.Clock;
       Info    : constant Agent_Info :=
@@ -225,16 +233,15 @@ package body Podmander.Controller.Agent.Repository_Tests is
       Cur     : Podmander.Types.Agent_Maps.Cursor;
       Loaded  : Agent_Info;
    begin
-      Repo.Register (D, Info);
-      Repo.Set_State
-        (D,
-         (Id            => 0,
+      Agents.Register (Info);
+      Agents.Set_State
+        ((Id            => 0,
           Name          => To_Unbounded_String ("state-agent"),
           Connection_Id => To_Unbounded_String ("node-001"),
           State         => Unresponsive,
           Last_Seen     => Now,
           Node_Id       => Node_Id));
-      Map := Repo.Load_All (D);
+      Map := Agents.Load_All;
       Cur := Map.Find ("state-agent");
       Assert
         (Podmander.Types.Agent_Maps.Has_Element (Cur),
@@ -252,14 +259,14 @@ package body Podmander.Controller.Agent.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D         : DB.DB_Handle := DB.Open (":memory:");
+      D         : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents    : constant Repo.Agent_Repository := Repo.Bind (D);
       Now       : constant Ada.Calendar.Time := Ada.Calendar.Clock;
       Got_Error : Boolean := False;
    begin
       begin
-         Repo.Set_State
-           (D,
-            (Id            => 0,
+         Agents.Set_State
+           ((Id            => 0,
              Name          => To_Unbounded_String ("nonexistent"),
              Connection_Id => To_Unbounded_String (""),
              State         => Lost,
@@ -289,7 +296,8 @@ package body Podmander.Controller.Agent.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents  : constant Repo.Agent_Repository := Repo.Bind (D);
       Node_Id : constant Node_Id_Type := Seed_Node (D, "remove-agent");
       Now     : constant Ada.Calendar.Time := Ada.Calendar.Clock;
       Info    : constant Agent_Info :=
@@ -301,16 +309,15 @@ package body Podmander.Controller.Agent.Repository_Tests is
          Node_Id       => Node_Id);
       Map     : Podmander.Types.Agent_Maps.Map;
    begin
-      Repo.Register (D, Info);
-      Repo.Remove
-        (D,
-         (Id            => 0,
+      Agents.Register (Info);
+      Agents.Remove
+        ((Id            => 0,
           Name          => To_Unbounded_String ("remove-agent"),
           Connection_Id => To_Unbounded_String ("node-001"),
           State         => Registered,
           Last_Seen     => Now,
           Node_Id       => Node_Id));
-      Map := Repo.Load_All (D);
+      Map := Agents.Load_All;
       Assert (Natural (Map.Length) = 0, "All agents should be removed");
    end Test_Remove_Deletes_Agent;
 
@@ -322,7 +329,8 @@ package body Podmander.Controller.Agent.Repository_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents  : constant Repo.Agent_Repository := Repo.Bind (D);
       Node_Id : constant Node_Id_Type := Seed_Node (D, "keep-agent");
       Now     : constant Ada.Calendar.Time := Ada.Calendar.Clock;
       Info    : constant Agent_Info :=
@@ -334,17 +342,16 @@ package body Podmander.Controller.Agent.Repository_Tests is
          Node_Id       => Node_Id);
       Map     : Podmander.Types.Agent_Maps.Map;
    begin
-      Repo.Register (D, Info);
+      Agents.Register (Info);
       --  Remove a different (non-existent) agent
-      Repo.Remove
-        (D,
-         (Id            => 0,
+      Agents.Remove
+        ((Id            => 0,
           Name          => To_Unbounded_String ("nonexistent"),
           Connection_Id => To_Unbounded_String (""),
           State         => Registered,
           Last_Seen     => Now,
           Node_Id       => 0));
-      Map := Repo.Load_All (D);
+      Map := Agents.Load_All;
       Assert
         (Natural (Map.Length) = 1,
          "Original agent should still exist after removing unknown agent");

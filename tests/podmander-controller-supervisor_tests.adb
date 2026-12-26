@@ -13,11 +13,12 @@ with Ada.Strings.Unbounded;
 with CZMQ.Certificates;
 with CZMQ.Messages;
 with CZMQ.Sockets;
-with Podmander.Controller.Agent.Repository;
+with Podmander.Controller.Repository.Agent;
 with Podmander.Control_Channel;
-with Podmander.Controller.Node.Repository;
-with Podmander.Controller.Service.Repository;
-with Podmander.Controller.Service_Catalog.Repository;
+with Podmander.Controller.Repository.Node;
+with Podmander.Controller.Repository.Service;
+with Podmander.Controller.Service;
+with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Controller.Supervisor;
 with Podmander.Database;
 with Podmander.Messages;
@@ -37,10 +38,10 @@ package body Podmander.Controller.Supervisor_Tests is
    use type Podmander.Control_Channel.Receive_Outcome;
 
    package DB renames Podmander.Database;
-   package Agent_Repo renames Podmander.Controller.Agent.Repository;
-   package Node_Repo renames Podmander.Controller.Node.Repository;
-   package Svc_Repo renames Podmander.Controller.Service.Repository;
-   package Cat_Repo renames Podmander.Controller.Service_Catalog.Repository;
+   package Agent_Repo renames Podmander.Controller.Repository.Agent;
+   package Node_Repo renames Podmander.Controller.Repository.Node;
+   package Svc_Repo renames Podmander.Controller.Repository.Service;
+   package Cat_Repo renames Podmander.Controller.Repository.Service_Catalog;
    package Supervisor renames Podmander.Controller.Supervisor;
 
    type Supervisor_Test is new AUnit.Test_Cases.Test_Case with null record;
@@ -54,36 +55,44 @@ package body Podmander.Controller.Supervisor_Tests is
 
    --  Seed a service with version 1 and return its service id.
    function Seed_Service
-     (Handle : in out DB.DB_Handle; Name : String)
+     (Handle : aliased in out DB.DB_Handle; Name : String)
       return Podmander.Controller.Service_Id_Type
    is
-      Svc_Rec : constant Podmander.Controller.Service.Service :=
-        Svc_Repo.Create (Handle, Name);
-      SV      : Podmander.Controller.Service_Version;
+      Services : constant Svc_Repo.Service_Repository :=
+        Svc_Repo.Bind (Handle);
+      Svc_Rec  : constant Podmander.Controller.Service.Service :=
+        Services.Create (Name);
+      SV       : Podmander.Controller.Service_Version;
    begin
       SV.Id := 0;
       SV.Service_Id := Svc_Rec.Id;
       SV.Version := 1;
       SV.Image := To_Unbounded_String ("test:latest");
       SV.Created_At := Clock;
-      Svc_Repo.Create_Version (Handle, SV);
+      Services.Create_Version (SV);
       return Svc_Rec.Id;
    end Seed_Service;
 
    --  Seed a node and return its node id.
    function Seed_Node
-     (Handle : in out DB.DB_Handle; Name : String) return Node_Id_Type
-   is (Node_Repo.Create_Or_Get (Handle, Name));
+     (Handle : aliased in out DB.DB_Handle; Name : String) return Node_Id_Type
+   is
+      Nodes : constant Node_Repo.Node_Repository := Node_Repo.Bind (Handle);
+   begin
+      return Nodes.Create_Or_Get (Name);
+   end Seed_Node;
 
    --  Seed a Registered agent linked to the given node, with the given
    --  connection identity.
    procedure Seed_Agent
-     (Handle        : in out DB.DB_Handle;
+     (Handle        : aliased in out DB.DB_Handle;
       Name          : String;
       Node_Id       : Node_Id_Type;
       Connection_Id : String)
    is
-      Info : constant Agent_Info :=
+      Agents : constant Agent_Repo.Agent_Repository :=
+        Agent_Repo.Bind (Handle);
+      Info   : constant Agent_Info :=
         (Id            => 0,
          Name          => To_Unbounded_String (Name),
          Connection_Id => To_Unbounded_String (Connection_Id),
@@ -91,7 +100,7 @@ package body Podmander.Controller.Supervisor_Tests is
          Last_Seen     => Clock,
          Node_Id       => Node_Id);
    begin
-      Agent_Repo.Register (Handle, Info);
+      Agents.Register (Info);
    end Seed_Agent;
 
    -----------------------------------------------
@@ -102,21 +111,22 @@ package body Podmander.Controller.Supervisor_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D   : DB.DB_Handle := DB.Open (":memory:");
-      Svc : constant Podmander.Controller.Service_Id_Type :=
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "app");
-      Cat : Podmander.Controller.Service_Catalog_Entry :=
-        Cat_Repo.Create_Entry
-          (DB => D, Service_Id => Svc, Target_Version => 1);
-      Ok  : Boolean;
+      Cat     : Podmander.Controller.Service_Catalog_Entry :=
+        Catalog.Create_Entry (Service_Id => Svc, Target_Version => 1);
+      Ok      : Boolean;
       pragma Unreferenced (Ok);
    begin
       --  Force entry to In_Progress as if a previous controller crashed.
-      Ok := Cat_Repo.Set_State (D, Cat.Id, Podmander.Controller.In_Progress);
+      Ok := Catalog.Set_State (Cat.Id, Podmander.Controller.In_Progress);
 
       Supervisor.Recover (D);
 
-      Cat := Cat_Repo.Get_By_Id (D, Cat.Id);
+      Cat := Catalog.Get_By_Id (Cat.Id);
       Assert
         (Cat.State = Podmander.Controller.Pending,
          "Recover must reset In_Progress entries to Pending");
@@ -130,20 +140,21 @@ package body Podmander.Controller.Supervisor_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D   : DB.DB_Handle := DB.Open (":memory:");
-      Svc : constant Podmander.Controller.Service_Id_Type :=
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "svc");
-      Cat : Podmander.Controller.Service_Catalog_Entry :=
-        Cat_Repo.Create_Entry
-          (DB => D, Service_Id => Svc, Target_Version => 1);
-      Ok  : Boolean;
+      Cat     : Podmander.Controller.Service_Catalog_Entry :=
+        Catalog.Create_Entry (Service_Id => Svc, Target_Version => 1);
+      Ok      : Boolean;
       pragma Unreferenced (Ok);
    begin
-      Ok := Cat_Repo.Update_On_Success (D, Cat.Id, 1);
+      Ok := Catalog.Update_On_Success (Cat.Id, 1);
 
       Supervisor.Recover (D);
 
-      Cat := Cat_Repo.Get_By_Id (D, Cat.Id);
+      Cat := Catalog.Get_By_Id (Cat.Id);
       Assert
         (Cat.State = Podmander.Controller.Deployed,
          "Recover must not touch Deployed entries");
@@ -157,17 +168,18 @@ package body Podmander.Controller.Supervisor_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D    : DB.DB_Handle := DB.Open (":memory:");
-      Svc  : constant Podmander.Controller.Service_Id_Type :=
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "svc");
-      Node : constant Node_Id_Type := Seed_Node (D, "node-1");
-      Cat  : Podmander.Controller.Service_Catalog_Entry :=
-        Cat_Repo.Create_Entry
-          (DB             => D,
-           Service_Id     => Svc,
+      Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
+      Cat     : Podmander.Controller.Service_Catalog_Entry :=
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => False),
            Target_Version => 1);
-      Chan : Podmander.Control_Channel.Channel;
+      Chan    : Podmander.Control_Channel.Channel;
    begin
       --  First_Available selects a node only when a Registered agent exists.
       --  Seed one so the scheduling step can assign a node.
@@ -175,7 +187,7 @@ package body Podmander.Controller.Supervisor_Tests is
 
       Supervisor.Tick (D, Chan);
 
-      Cat := Cat_Repo.Get_By_Id (D, Cat.Id);
+      Cat := Catalog.Get_By_Id (Cat.Id);
       Assert
         (Cat.Assigned_Node.Present,
          "Tick must assign a node to an unscheduled entry when a Registered agent exists");
@@ -193,24 +205,25 @@ package body Podmander.Controller.Supervisor_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D    : DB.DB_Handle := DB.Open (":memory:");
-      Svc  : constant Podmander.Controller.Service_Id_Type :=
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "svc");
-      Node : constant Node_Id_Type := Seed_Node (D, "node-1");
-      Cat  : Podmander.Controller.Service_Catalog_Entry :=
-        Cat_Repo.Create_Entry
-          (DB             => D,
-           Service_Id     => Svc,
+      Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
+      Cat     : Podmander.Controller.Service_Catalog_Entry :=
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 1);
-      Chan : Podmander.Control_Channel.Channel;
+      Chan    : Podmander.Control_Channel.Channel;
    begin
       --  Register a Registered agent on this node.
       Seed_Agent (D, "agent-1", Node, "conn-abc");
 
       Supervisor.Tick (D, Chan);
 
-      Cat := Cat_Repo.Get_By_Id (D, Cat.Id);
+      Cat := Catalog.Get_By_Id (Cat.Id);
       Assert
         (Cat.State = Podmander.Controller.Pending,
          "Tick must leave a Pending entry unchanged when the Channel is unavailable");
@@ -225,22 +238,23 @@ package body Podmander.Controller.Supervisor_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D    : DB.DB_Handle := DB.Open (":memory:");
-      Svc  : constant Podmander.Controller.Service_Id_Type :=
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "svc");
-      Node : constant Node_Id_Type := Seed_Node (D, "node-1");
-      Cat  : Podmander.Controller.Service_Catalog_Entry :=
-        Cat_Repo.Create_Entry
-          (DB             => D,
-           Service_Id     => Svc,
+      Node    : constant Node_Id_Type := Seed_Node (D, "node-1");
+      Cat     : Podmander.Controller.Service_Catalog_Entry :=
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 1);
-      Chan : Podmander.Control_Channel.Channel;
+      Chan    : Podmander.Control_Channel.Channel;
    begin
       --  No agent seeded: node exists but has no Registered agent.
       Supervisor.Tick (D, Chan);
 
-      Cat := Cat_Repo.Get_By_Id (D, Cat.Id);
+      Cat := Catalog.Get_By_Id (Cat.Id);
       Assert
         (Cat.State = Podmander.Controller.Pending,
          "Tick must leave entry Pending when no registered agent serves its node");
@@ -255,7 +269,7 @@ package body Podmander.Controller.Supervisor_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D    : DB.DB_Handle := DB.Open (":memory:");
+      D    : aliased DB.DB_Handle := DB.Open (":memory:");
       Chan : Podmander.Control_Channel.Channel;
    begin
       Supervisor.Tick (D, Chan);
@@ -275,14 +289,15 @@ package body Podmander.Controller.Supervisor_Tests is
       Client_Cert    : CZMQ.Certificates.Certificate;
       Dealer         : CZMQ.Sockets.Socket;
       Chan           : Podmander.Control_Channel.Channel;
-      D              : DB.DB_Handle := DB.Open (":memory:");
+      D              : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog        : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
       Svc            : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "svc");
       Node           : constant Node_Id_Type := Seed_Node (D, "node-1");
       Cat            : constant Podmander.Controller.Service_Catalog_Entry :=
-        Cat_Repo.Create_Entry
-          (DB             => D,
-           Service_Id     => Svc,
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 1);
       Identity       : Unbounded_String;
@@ -324,7 +339,7 @@ package body Podmander.Controller.Supervisor_Tests is
 
       declare
          Updated : constant Podmander.Controller.Service_Catalog_Entry :=
-           Cat_Repo.Get_By_Id (D, Cat.Id);
+           Catalog.Get_By_Id (Cat.Id);
       begin
          Assert
            (Updated.State = Podmander.Controller.In_Progress,

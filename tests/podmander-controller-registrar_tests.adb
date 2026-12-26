@@ -6,7 +6,8 @@ with AUnit.Test_Cases;
 with Ada.Strings.Unbounded;
 with Podmander.Config;
 with Podmander.Controller.Registrar;
-with Podmander.Controller.Service.Repository;
+with Podmander.Controller.Repository.Service;
+with Podmander.Controller.Service;
 with Podmander.Database;
 
 package body Podmander.Controller.Registrar_Tests is
@@ -16,7 +17,7 @@ package body Podmander.Controller.Registrar_Tests is
 
    package DB renames Podmander.Database;
    package Registrar renames Podmander.Controller.Registrar;
-   package Repo renames Podmander.Controller.Service.Repository;
+   package Repo renames Podmander.Controller.Repository.Service;
    use type Registrar.Register_Error;
 
    type Registrar_Test is new AUnit.Test_Cases.Test_Case with null record;
@@ -59,20 +60,21 @@ package body Podmander.Controller.Registrar_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      ASD    : constant Podmander.Config.Service_Definition :=
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      ASD      : constant Podmander.Config.Service_Definition :=
         Make_Service_Definition
           (Service_Name, Service_Image, Service_Desc, Service_Wanted);
-      Result : Registrar.Register_Result;
-      Found  : Podmander.Controller.Service.Service;
+      Result   : Registrar.Register_Result;
+      Found    : Podmander.Controller.Service.Service;
    begin
-      Result := Registrar.Register (D, ASD);
+      Result := Registrar.Register (Services, ASD);
       Assert (Result.Ok, "Register should succeed for new service");
       Assert
         (Result.Error = Registrar.None, "Error should be None on success");
 
       -- Verify service row exists
-      Found := Repo.Get_By_Name (D, Service_Name);
+      Found := Services.Get_By_Name (Service_Name);
       Assert
         (To_String (Found.Name) = Service_Name, "Service name should match");
       Assert
@@ -91,18 +93,19 @@ package body Podmander.Controller.Registrar_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
-      ASD     : constant Podmander.Config.Service_Definition :=
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      ASD      : constant Podmander.Config.Service_Definition :=
         Make_Service_Definition
           (Service_Name, Service_Image, Service_Desc, Service_Wanted);
-      Result1 : Registrar.Register_Result;
-      Result2 : Registrar.Register_Result;
+      Result1  : Registrar.Register_Result;
+      Result2  : Registrar.Register_Result;
    begin
-      Result1 := Registrar.Register (D, ASD);
+      Result1 := Registrar.Register (Services, ASD);
       Assert (Result1.Ok, "First register should succeed");
       Assert (Result1.Version.Version = 1, "First version should be 1");
 
-      Result2 := Registrar.Register (D, ASD);
+      Result2 := Registrar.Register (Services, ASD);
       Assert (Result2.Ok, "Second register should succeed");
       Assert (Result2.Version.Version = 2, "Second version should be 2");
 
@@ -120,17 +123,18 @@ package body Podmander.Controller.Registrar_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
-      ASD     : constant Podmander.Config.Service_Definition :=
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Repo.Service_Repository := Repo.Bind (D);
+      ASD      : constant Podmander.Config.Service_Definition :=
         Make_Service_Definition
           (Service_Name, Service_Image, Service_Desc, Service_Wanted);
-      Result1 : Registrar.Register_Result;
-      Result2 : Registrar.Register_Result;
+      Result1  : Registrar.Register_Result;
+      Result2  : Registrar.Register_Result;
    begin
-      Result1 := Registrar.Register (D, ASD);
+      Result1 := Registrar.Register (Services, ASD);
       Assert (Result1.Ok, "First register should succeed");
 
-      Result2 := Registrar.Register (D, ASD);
+      Result2 := Registrar.Register (Services, ASD);
       Assert (Result2.Ok, "Second register should succeed");
 
       -- Same service id both times
@@ -140,7 +144,7 @@ package body Podmander.Controller.Registrar_Tests is
 
       -- The registered service is retrievable by name with that same id
       Assert
-        (Repo.Get_By_Name (D, Service_Name).Id = Result1.Version.Service_Id,
+        (Services.Get_By_Name (Service_Name).Id = Result1.Version.Service_Id,
          "Idempotent registration should yield one service, found by name");
    end Test_Register_Idempotent_Service_Creation;
 

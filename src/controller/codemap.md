@@ -30,16 +30,17 @@ Deployment_Command can be delivered to the assigned Node.
   dispatches the message to the concrete `Handle_*` override in
   `Message_Handlers`.
 - Persistence is organized as repositories around domain aggregates:
-  `Agent.Repository`, `Node.Repository`, `Service.Repository`, and
-  `Service_Catalog.Repository`. Repositories expose domain operations and hide
-  SQL/serialization details from orchestration code.
+  `Repository.Agent`, `Repository.Node`,
+  `Repository.Service`, and `Repository.Service_Catalog`. These concrete
+  children of `Repository` borrow the Controller connection for the caller's
+  operation and hide SQL and serialization behind domain operations.
 - `Registrar` is the registration stage for submitted services: it creates or
   loads the Service row, computes the next Service Version number, and persists
   the immutable Service Version snapshot.
 - `Scheduler` owns persistence of placement decisions into the Service Catalog.
-  It delegates only Node selection to a pluggable `Strategies.Strategy_Type`.
-  The MVP strategy is `First_Available`, which selects the first Registered
-  Agent's Node.
+  It delegates only Node selection to a pluggable `Strategies.Strategy_Type`
+  using a bound Agent repository. `First_Available` selects the first
+  Registered Agent's Node.
 - `Supervisor` is the reconciliation component. Each tick schedules entries
   with no assigned Node, then deploys Pending entries that have an assigned Node
   and a Registered Agent.
@@ -61,8 +62,8 @@ Deployment_Command can be delivered to the assigned Node.
      message, check Agent liveness timeouts, then run `Supervisor.Tick`.
 2. Agent enrollment and liveness:
    - A Registration_Request is authorized by `Enrollment_Authority.Authorize`.
-   - `Node.Repository.Create_Or_Get` ensures the Node identity exists.
-   - `Agent.Repository.Register` persists the connection-scoped Agent as
+   - `Repository.Node.Create_Or_Get` ensures the Node identity exists.
+   - `Repository.Agent.Register` persists the connection-scoped Agent as
      Registered; duplicate registration updates last-seen and state instead.
    - The Controller replies with Registration_Response and immediately sends a
      Status_Query.
@@ -72,9 +73,9 @@ Deployment_Command can be delivered to the assigned Node.
 3. Stack_Submission pipeline:
    - `Message_Handlers.Handle_Stack_Submission` authorizes the submitted
      enrollment secret and calls `Stack_Submission.Submit` with raw TOML.
-   - `Stack_Submission.Submit` parses TOML into an ASD, calls `Registrar` to
-     create the Service and Service Version, then calls `Scheduler.Schedule` with
-     the First_Available strategy.
+    - `Stack_Submission.Submit` parses TOML into an ASD, binds Service and
+      Service Catalog repositories to its connection, and calls `Registrar` and
+      `Scheduler.Schedule` within one transaction.
    - `Scheduler.Schedule` selects a Node option, updates an existing Service
      Catalog entry to the new target version and Pending state, or creates a new
      entry with optional assigned Node.

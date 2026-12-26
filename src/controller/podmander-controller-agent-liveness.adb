@@ -3,7 +3,6 @@
 
 with Ada.Calendar;
 with Ada.Strings.Unbounded;
-with Podmander.Controller.Agent.Repository;
 with Podmander.Logging;
 with Podmander.Types;
 
@@ -13,7 +12,7 @@ package body Podmander.Controller.Agent.Liveness is
    use Podmander.Types;
 
    procedure Check_Timeouts
-     (DB : in out Podmander.Database.DB_Handle; Agent_Timeout : Duration)
+     (Agents : Repository.Agent.Agent_Repository; Agent_Timeout : Duration)
    is
       use type Ada.Calendar.Time;
       Now                    : constant Ada.Calendar.Time :=
@@ -21,7 +20,7 @@ package body Podmander.Controller.Agent.Liveness is
       Unresponsive_Threshold : constant Duration := Agent_Timeout * 2.0;
       Lost_Threshold         : constant Duration := Agent_Timeout * 3.0;
       All_Agents             : constant Podmander.Types.Agent_Maps.Map :=
-        Agent.Repository.Load_All (DB);
+        Agents.Load_All;
    begin
       for Cursor in All_Agents.Iterate loop
          declare
@@ -34,14 +33,14 @@ package body Podmander.Controller.Agent.Liveness is
               and then Info.State /= Podmander.Types.Lost
             then
                Info.State := Podmander.Types.Lost;
-               Agent.Repository.Set_State (DB, Info);
+               Agents.Set_State (Info);
                Podmander.Logging.Warning
                  ("liveness", "Agent " & Name & " disconnected");
             elsif Elapsed >= Unresponsive_Threshold
               and then Info.State = Podmander.Types.Registered
             then
                Info.State := Podmander.Types.Unresponsive;
-               Agent.Repository.Set_State (DB, Info);
+               Agents.Set_State (Info);
                Podmander.Logging.Warning
                  ("liveness", "Agent " & Name & " unresponsive");
             end if;
@@ -49,9 +48,8 @@ package body Podmander.Controller.Agent.Liveness is
       end loop;
    end Check_Timeouts;
 
-   procedure Recover (DB : in out Podmander.Database.DB_Handle) is
-      All_Agents : constant Podmander.Types.Agent_Maps.Map :=
-        Agent.Repository.Load_All (DB);
+   procedure Recover (Agents : Repository.Agent.Agent_Repository) is
+      All_Agents : constant Podmander.Types.Agent_Maps.Map := Agents.Load_All;
    begin
       for Cursor in All_Agents.Iterate loop
          declare
@@ -60,7 +58,7 @@ package body Podmander.Controller.Agent.Liveness is
          begin
             if Info.State /= Podmander.Types.Lost then
                Info.State := Podmander.Types.Unresponsive;
-               Agent.Repository.Set_State (DB, Info);
+               Agents.Set_State (Info);
             end if;
          end;
       end loop;

@@ -5,12 +5,13 @@ with AUnit.Assertions;
 with AUnit.Test_Cases;
 with Ada.Calendar;
 with Ada.Strings.Unbounded;
-with Podmander.Controller.Agent.Repository;
-with Podmander.Controller.Node.Repository;
+with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Node;
+with Podmander.Controller.Repository.Service;
+with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Controller.Scheduler;
-with Podmander.Controller.Service.Repository;
+with Podmander.Controller.Service;
 with Podmander.Controller.Strategies.First_Available;
-with Podmander.Controller.Service_Catalog.Repository;
 with Podmander.Database;
 with Podmander.Types;
 
@@ -21,10 +22,10 @@ package body Podmander.Controller.Scheduler_Tests is
    use Podmander.Types;
 
    package DB renames Podmander.Database;
-   package Svc_Repo renames Podmander.Controller.Service.Repository;
-   package Cat_Repo renames Podmander.Controller.Service_Catalog.Repository;
-   package Agent_Repo renames Podmander.Controller.Agent.Repository;
-   package Node_Repo renames Podmander.Controller.Node.Repository;
+   package Svc_Repo renames Podmander.Controller.Repository.Service;
+   package Cat_Repo renames Podmander.Controller.Repository.Service_Catalog;
+   package Agent_Repo renames Podmander.Controller.Repository.Agent;
+   package Node_Repo renames Podmander.Controller.Repository.Node;
    package Scheduler renames Podmander.Controller.Scheduler;
 
    use type Scheduler.Schedule_Error;
@@ -41,12 +42,14 @@ package body Podmander.Controller.Scheduler_Tests is
    -- Helper: create a service and at least one version so FK constraints
    -- are satisfied. Returns the service id.
    function Seed_Service
-     (Handle : in out DB.DB_Handle; Name : String; Versions : Positive)
+     (Handle : aliased in out DB.DB_Handle; Name : String; Versions : Positive)
       return Podmander.Controller.Service_Id_Type
    is
-      Svc_Rec : constant Podmander.Controller.Service.Service :=
-        Svc_Repo.Create (Handle, Name);
-      SV      : Podmander.Controller.Service_Version;
+      Services : constant Svc_Repo.Service_Repository :=
+        Svc_Repo.Bind (Handle);
+      Svc_Rec  : constant Podmander.Controller.Service.Service :=
+        Services.Create (Name);
+      SV       : Podmander.Controller.Service_Version;
    begin
       for V in 1 .. Versions loop
          SV.Id := 0;
@@ -54,17 +57,20 @@ package body Podmander.Controller.Scheduler_Tests is
          SV.Version := Podmander.Controller.Service_Version_Type (V);
          SV.Image := To_Unbounded_String ("test:latest");
          SV.Created_At := Ada.Calendar.Clock;
-         Svc_Repo.Create_Version (Handle, SV);
+         Services.Create_Version (SV);
       end loop;
       return Svc_Rec.Id;
    end Seed_Service;
 
    -- Helper: register a single agent in Registered state.
    procedure Register_Agent
-     (Handle : in out DB.DB_Handle; Name : String; Connection_Id : String)
+     (Handle        : aliased in out DB.DB_Handle;
+      Agents        : Agent_Repo.Agent_Repository;
+      Name          : String;
+      Connection_Id : String)
    is
-      Node_Id : constant Node_Id_Type :=
-        Node_Repo.Create_Or_Get (Handle, Name);
+      Nodes   : constant Node_Repo.Node_Repository := Node_Repo.Bind (Handle);
+      Node_Id : constant Node_Id_Type := Nodes.Create_Or_Get (Name);
       Info    : constant Agent_Info :=
         (Id            => 0,
          Name          => To_Unbounded_String (Name),
@@ -73,16 +79,18 @@ package body Podmander.Controller.Scheduler_Tests is
          Last_Seen     => Ada.Calendar.Clock,
          Node_Id       => Node_Id);
    begin
-      Agent_Repo.Register (Handle, Info);
+      Agents.Register (Info);
    end Register_Agent;
 
    -- Helper: register an agent and return its node id.
    function Seed_Agent
-     (Handle : in out DB.DB_Handle; Name : String; Connection_Id : String)
-      return Node_Id_Type is
+     (Handle        : aliased in out DB.DB_Handle;
+      Agents        : Agent_Repo.Agent_Repository;
+      Name          : String;
+      Connection_Id : String) return Node_Id_Type is
    begin
-      Register_Agent (Handle, Name, Connection_Id);
-      return Agent_Repo.Load_All (Handle).Element (Name).Node_Id;
+      Register_Agent (Handle, Agents, Name, Connection_Id);
+      return Agents.Load_All.Element (Name).Node_Id;
    end Seed_Agent;
 
    --------------------------
@@ -93,17 +101,21 @@ package body Podmander.Controller.Scheduler_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      Svc    : constant Podmander.Controller.Service_Id_Type :=
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents  : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 2);
-      Result : Scheduler.Schedule_Result;
+      Result  : Scheduler.Schedule_Result;
    begin
       --  Register one agent so the Scheduler can assign its node
-      Register_Agent (D, "agent-1", "node-1");
+      Register_Agent (D, Agents, "agent-1", "node-1");
 
       Result :=
         Scheduler.Schedule
-          (D,
+          (Agents         => Agents,
+           Catalog        => Catalog,
            Service_Id     => Svc,
            Target_Version => 2,
            Strategy       =>
@@ -137,15 +149,19 @@ package body Podmander.Controller.Scheduler_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      Svc    : constant Podmander.Controller.Service_Id_Type :=
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents  : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "db", 1);
-      Result : Scheduler.Schedule_Result;
+      Result  : Scheduler.Schedule_Result;
    begin
       --  No agents registered - Scheduler should create entry with no node
       Result :=
         Scheduler.Schedule
-          (D,
+          (Agents         => Agents,
+           Catalog        => Catalog,
            Service_Id     => Svc,
            Target_Version => 1,
            Strategy       =>
@@ -165,21 +181,24 @@ package body Podmander.Controller.Scheduler_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents  : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 3);
-      Node    : constant Node_Id_Type := Seed_Agent (D, "agent-1", "node-1");
+      Node    : constant Node_Id_Type :=
+        Seed_Agent (D, Agents, "agent-1", "node-1");
       Created : constant Podmander.Controller.Service_Catalog_Entry :=
-        Cat_Repo.Create_Entry
-          (D,
-           Service_Id     => Svc,
+        Catalog.Create_Entry
+          (Service_Id     => Svc,
            Node_Id        => (Present => True, Node_Id => Node),
            Target_Version => 1);
       Result  : Scheduler.Schedule_Result;
    begin
       --  Mark as failed first to verify it gets cleared
       declare
-         Ignored : Boolean := Cat_Repo.Update_On_Failure (D, Created.Id);
+         Ignored : Boolean := Catalog.Update_On_Failure (Created.Id);
          pragma Unreferenced (Ignored);
       begin
          null;
@@ -188,7 +207,8 @@ package body Podmander.Controller.Scheduler_Tests is
       --  Schedule with a new target_version
       Result :=
         Scheduler.Schedule
-          (D,
+          (Agents         => Agents,
+           Catalog        => Catalog,
            Service_Id     => Svc,
            Target_Version => 3,
            Strategy       =>
@@ -219,20 +239,24 @@ package body Podmander.Controller.Scheduler_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents  : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
       Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "web", 2);
       Created : constant Podmander.Controller.Service_Catalog_Entry :=
-        Cat_Repo.Create_Entry (D, Service_Id => Svc, Target_Version => 1);
+        Catalog.Create_Entry (Service_Id => Svc, Target_Version => 1);
       Result  : Scheduler.Schedule_Result;
    begin
       --  Register one agent so the Scheduler can assign its node
-      Register_Agent (D, "agent-1", "assigned-node");
+      Register_Agent (D, Agents, "agent-1", "assigned-node");
 
       --  Schedule - the Scheduler should assign the registered agent's node
       Result :=
         Scheduler.Schedule
-          (D,
+          (Agents         => Agents,
+           Catalog        => Catalog,
            Service_Id     => Svc,
            Target_Version => 2,
            Strategy       =>
@@ -260,18 +284,22 @@ package body Podmander.Controller.Scheduler_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      Svc    : constant Podmander.Controller.Service_Id_Type :=
+      D       : aliased DB.DB_Handle := DB.Open (":memory:");
+      Agents  : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Svc     : constant Podmander.Controller.Service_Id_Type :=
         Seed_Service (D, "cache", 1);
-      Result : Scheduler.Schedule_Result;
+      Result  : Scheduler.Schedule_Result;
    begin
       --  Register two agents - Scheduler should pick the first node and succeed
-      Register_Agent (D, "agent-1", "node-1");
-      Register_Agent (D, "agent-2", "node-2");
+      Register_Agent (D, Agents, "agent-1", "node-1");
+      Register_Agent (D, Agents, "agent-2", "node-2");
 
       Result :=
         Scheduler.Schedule
-          (D,
+          (Agents         => Agents,
+           Catalog        => Catalog,
            Service_Id     => Svc,
            Target_Version => 1,
            Strategy       =>

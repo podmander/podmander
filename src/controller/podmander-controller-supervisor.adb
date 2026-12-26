@@ -2,10 +2,11 @@
 --  SPDX-License-Identifier: Apache-2.0
 
 with Ada.Strings.Unbounded;
-with Podmander.Controller.Agent.Repository;
+with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Service;
+with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Controller.Scheduler;
-with Podmander.Controller.Service.Repository;
-with Podmander.Controller.Service_Catalog.Repository;
+with Podmander.Controller.Service;
 with Podmander.Controller.Strategies.First_Available;
 with Podmander.Generators.Quadlet;
 with Podmander.Logging;
@@ -16,6 +17,8 @@ package body Podmander.Controller.Supervisor is
 
    use Ada.Strings.Unbounded;
    use Podmander.Types;
+
+   package Cat_Repo renames Repository.Service_Catalog;
 
    --  Convert a Service_Version plus its name into a Service_Definition.
    function To_Service_Definition
@@ -41,15 +44,16 @@ package body Podmander.Controller.Supervisor is
    --  node. Does nothing if no node is assigned or no Registered agent serves
    --  that node.
    procedure Try_Deploy_Entry
-     (DB        : in out Podmander.Database.DB_Handle;
+     (Agents    : Repository.Agent.Agent_Repository;
+      Catalog   : Cat_Repo.Service_Catalog_Repository;
+      Services  : Repository.Service.Service_Repository;
       Chan      : in out Control_Channel.Channel;
       Cat_Entry : Service_Catalog_Entry)
    is
-      use Podmander.Controller.Service_Catalog.Repository;
       use Podmander.Messages.Deployment_Commands;
       use type Control_Channel.Send_Outcome;
       All_Agents          : constant Podmander.Types.Agent_Maps.Map :=
-        Agent.Repository.Load_All (DB);
+        Agents.Load_All;
       Agent_Found         : Boolean := False;
       Agent_Connection_Id : Ada.Strings.Unbounded.Unbounded_String;
    begin
@@ -78,12 +82,12 @@ package body Podmander.Controller.Supervisor is
 
       declare
          SV           : constant Service_Version :=
-           Service.Repository.Get_Version
-             (DB, Cat_Entry.Service_Id, Cat_Entry.Target_Version);
+           Services.Get_Version
+             (Cat_Entry.Service_Id, Cat_Entry.Target_Version);
          SD           : constant Service_Definition :=
            To_Service_Definition (SV, "");
          Svc          : constant Podmander.Controller.Service.Service :=
-           Service.Repository.Get_By_Id (DB, Cat_Entry.Service_Id);
+           Services.Get_By_Id (Cat_Entry.Service_Id);
          SD_With_Name : constant Service_Definition :=
            (Service_Name      => Svc.Name,
             Image             => SD.Image,
@@ -110,7 +114,7 @@ package body Podmander.Controller.Supervisor is
          if Outcome = Control_Channel.Message_Enqueued then
             declare
                Set_State_Ok : constant Boolean :=
-                 Set_State (DB, Cat_Entry.Id, In_Progress);
+                 Catalog.Set_State (Cat_Entry.Id, In_Progress);
                pragma Unreferenced (Set_State_Ok);
             begin
                null;
@@ -142,10 +146,12 @@ package body Podmander.Controller.Supervisor is
 
    --  Schedule all catalog entries that have no assigned node, using the
    --  First_Available strategy.
-   procedure Schedule_Unscheduled (DB : in out Podmander.Database.DB_Handle) is
-      use Podmander.Controller.Service_Catalog.Repository;
+   procedure Schedule_Unscheduled
+     (Agents  : Repository.Agent.Agent_Repository;
+      Catalog : Cat_Repo.Service_Catalog_Repository)
+   is
       Unscheduled : constant Catalog_Entry_Vectors.Vector :=
-        Get_Unscheduled (DB);
+        Catalog.Get_Unscheduled;
    begin
       for Cursor in Unscheduled.Iterate loop
          declare
@@ -153,10 +159,12 @@ package body Podmander.Controller.Supervisor is
               Catalog_Entry_Vectors.Element (Cursor);
             Result    : constant Scheduler.Schedule_Result :=
               Scheduler.Schedule
-                (DB,
-                 Cat_Entry.Service_Id,
-                 Cat_Entry.Target_Version,
-                 Podmander.Controller.Strategies.First_Available.Instance);
+                (Agents         => Agents,
+                 Catalog        => Catalog,
+                 Service_Id     => Cat_Entry.Service_Id,
+                 Target_Version => Cat_Entry.Target_Version,
+                 Strategy       =>
+                   Podmander.Controller.Strategies.First_Available.Instance);
          begin
             if Result.Ok and then Result.Catalog_Entry.Assigned_Node.Present
             then
@@ -174,29 +182,51 @@ package body Podmander.Controller.Supervisor is
    --  Attempt to deploy all Pending catalog entries that have an assigned node
    --  and a Registered agent.
    procedure Deploy_Pending
-     (DB   : in out Podmander.Database.DB_Handle;
-      Chan : in out Control_Channel.Channel)
+     (Agents   : Repository.Agent.Agent_Repository;
+      Catalog  : Cat_Repo.Service_Catalog_Repository;
+      Services : Repository.Service.Service_Repository;
+      Chan     : in out Control_Channel.Channel)
    is
-      use Podmander.Controller.Service_Catalog.Repository;
       Pending_Entries : constant Catalog_Entry_Vectors.Vector :=
-        Get_Pending (DB);
+        Catalog.Get_Pending;
    begin
       for Cursor in Pending_Entries.Iterate loop
-         Try_Deploy_Entry (DB, Chan, Catalog_Entry_Vectors.Element (Cursor));
+         Try_Deploy_Entry
+           (Agents    => Agents,
+            Catalog   => Catalog,
+            Services  => Services,
+            Chan      => Chan,
+            Cat_Entry => Catalog_Entry_Vectors.Element (Cursor));
       end loop;
    end Deploy_Pending;
 
    procedure Tick
-     (DB   : in out Podmander.Database.DB_Handle;
-      Chan : in out Control_Channel.Channel) is
+     (DB   : aliased in out Podmander.Database.DB_Handle;
+      Chan : in out Control_Channel.Channel)
+   is
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (DB);
+      Agents  : constant Repository.Agent.Agent_Repository :=
+        Repository.Agent.Bind (DB);
    begin
-      Schedule_Unscheduled (DB);
-      Deploy_Pending (DB, Chan);
+      Schedule_Unscheduled (Agents, Catalog);
+      declare
+         Services : constant Repository.Service.Service_Repository :=
+           Repository.Service.Bind (DB);
+      begin
+         Deploy_Pending
+           (Agents   => Agents,
+            Catalog  => Catalog,
+            Services => Services,
+            Chan     => Chan);
+      end;
    end Tick;
 
-   procedure Recover (DB : in out Podmander.Database.DB_Handle) is
+   procedure Recover (DB : aliased in out Podmander.Database.DB_Handle) is
+      Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (DB);
    begin
-      Podmander.Controller.Service_Catalog.Repository.Reset_In_Progress (DB);
+      Catalog.Reset_In_Progress;
    end Recover;
 
 end Podmander.Controller.Supervisor;

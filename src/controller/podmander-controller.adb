@@ -6,6 +6,7 @@ with Ada.Environment_Variables;
 with Podmander.Controller.Agent.Liveness;
 with Podmander.Controller.Enrollment_Authority;
 with Podmander.Controller.Message_Handlers;
+with Podmander.Controller.Repository.Agent;
 with Podmander.Controller.Supervisor;
 with Podmander.Logging;
 with Podmander.Messages.All_Kinds;
@@ -69,7 +70,12 @@ package body Podmander.Controller is
             Channel     => <>,
             Running     => True)
       do
-         Liveness.Recover (C.DB);
+         declare
+            Agents : constant Repository.Agent.Agent_Repository :=
+              Repository.Agent.Bind (C.DB);
+         begin
+            Liveness.Recover (Agents);
+         end;
          Supervisor.Recover (C.DB);
 
          declare
@@ -118,7 +124,12 @@ package body Podmander.Controller is
       loop
          Handle_Message (Self, Self.Channel);
          exit when Podmander.Control_Channel.Is_Interrupted;
-         Liveness.Check_Timeouts (Self.DB, Self.Config.Agent_Timeout);
+         declare
+            Agents : constant Repository.Agent.Agent_Repository :=
+              Repository.Agent.Bind (Self.DB);
+         begin
+            Liveness.Check_Timeouts (Agents, Self.Config.Agent_Timeout);
+         end;
          Supervisor.Tick (Self.DB, Self.Channel);
       end loop;
    end Run;

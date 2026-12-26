@@ -5,12 +5,11 @@
 --  a service for deployment. Node selection is delegated to the injected
 --  Scheduling Strategy; the Scheduler owns only persistence.
 
+with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Controller.Strategies;
-with Podmander.Database;
 
 package Podmander.Controller.Scheduler is
-
-   use Podmander.Database;
 
    type Schedule_Error is (None, Database_Error);
 
@@ -21,7 +20,8 @@ package Podmander.Controller.Scheduler is
    end record;
 
    function Schedule
-     (DB             : in out DB_Handle;
+     (Agents         : Repository.Agent.Agent_Repository;
+      Catalog        : Repository.Service_Catalog.Service_Catalog_Repository;
       Service_Id     : Podmander.Controller.Service_Id_Type;
       Target_Version : Podmander.Controller.Service_Version_Type;
       Strategy       : Podmander.Controller.Strategies.Strategy_Type'Class)

@@ -2,11 +2,11 @@
 --  SPDX-License-Identifier: Apache-2.0
 
 with Ada.Calendar;
-with Podmander.Controller.Agent.Repository;
 with Podmander.Control_Channel;
 with Podmander.Controller.Enrollment_Authority;
-with Podmander.Controller.Node.Repository;
-with Podmander.Controller.Service_Catalog.Repository;
+with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Node;
+with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Types;
 with Podmander.Database;
 with Podmander.Logging;
@@ -25,6 +25,8 @@ package body Podmander.Controller.Message_Handlers is
 
    use Podmander.Types;
    use type Podmander.Database.Error_Kind;
+
+   package Cat_Repo renames Repository.Service_Catalog;
 
    procedure Send_Reply
      (H        : in out Controller_Handler;
@@ -67,8 +69,9 @@ package body Podmander.Controller.Message_Handlers is
       end if;
 
       declare
-         Node_Id : constant Node_Id_Type :=
-           Node.Repository.Create_Or_Get (H.Ctrl.DB, Name);
+         Nodes   : constant Repository.Node.Node_Repository :=
+           Repository.Node.Bind (H.Ctrl.DB);
+         Node_Id : constant Node_Id_Type := Nodes.Create_Or_Get (Name);
          Info    : constant Podmander.Types.Agent_Info :=
            (Id            => 0,
             Name          => Req.Agent_Name,
@@ -76,10 +79,12 @@ package body Podmander.Controller.Message_Handlers is
             State         => Podmander.Types.Registered,
             Last_Seen     => Ada.Calendar.Clock,
             Node_Id       => Node_Id);
+         Agents  : constant Repository.Agent.Agent_Repository :=
+           Repository.Agent.Bind (H.Ctrl.DB);
       begin
          -- Persist to DB
          begin
-            Agent.Repository.Register (H.Ctrl.DB, Info);
+            Agents.Register (Info);
          exception
             when E : Podmander.Database.Database_Error =>
                if Podmander.Database.Parse_Error (E).Kind
@@ -87,8 +92,8 @@ package body Podmander.Controller.Message_Handlers is
                then
                   -- Agent already in DB (re-registration after restart).
                   -- Update instead of insert.
-                  Agent.Repository.Touch (H.Ctrl.DB, Info);
-                  Agent.Repository.Set_State (H.Ctrl.DB, Info);
+                  Agents.Touch (Info);
+                  Agents.Set_State (Info);
                else
                   raise;
                end if;
@@ -113,13 +118,14 @@ package body Podmander.Controller.Message_Handlers is
      (H : in out Controller_Handler;
       M : Podmander.Messages.Heartbeat_Message_Type'Class)
    is
-      use Podmander.Controller.Service_Catalog.Repository;
       use Podmander.Messages.Heartbeats;
       HB            : constant Heartbeat_Message := Heartbeat_Message (M);
       Connection_Id : constant String := To_String (HB.Connection_Id);
       Found         : Boolean := False;
+      Agents        : constant Repository.Agent.Agent_Repository :=
+        Repository.Agent.Bind (H.Ctrl.DB);
       All_Agents    : constant Podmander.Types.Agent_Maps.Map :=
-        Agent.Repository.Load_All (H.Ctrl.DB);
+        Agents.Load_All;
    begin
       -- The map is keyed by agent name, not by Connection_Id, so we must
       -- scan linearly to find the agent with the matching Connection_Id.
@@ -133,14 +139,19 @@ package body Podmander.Controller.Message_Handlers is
                Info.Last_Seen := Ada.Calendar.Clock;
                if Info.State /= Podmander.Types.Registered then
                   Info.State := Podmander.Types.Registered;
-                  Agent.Repository.Set_State (H.Ctrl.DB, Info);
+                  Agents.Set_State (Info);
                   --  Reset any In_Progress deploys for this node so they
                   --  are retried now that the agent is connected again.
-                  Reset_In_Progress_For_Node (H.Ctrl.DB, Info.Node_Id);
+                  declare
+                     Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+                       Cat_Repo.Bind (H.Ctrl.DB);
+                  begin
+                     Catalog.Reset_In_Progress_For_Node (Info.Node_Id);
+                  end;
                   Podmander.Logging.Info
                     ("controller", "Agent " & Connection_Id & " reconnected");
                end if;
-               Agent.Repository.Touch (H.Ctrl.DB, Info);
+               Agents.Touch (Info);
                Podmander.Logging.Debug
                  ("controller", "Heartbeat from " & Connection_Id);
                exit;
@@ -181,13 +192,14 @@ package body Podmander.Controller.Message_Handlers is
          -- Catalog-based deploy: update the catalog entry
          if Result.Code = Podmander.Messages.Result_Codes.Ok then
             declare
-               use Podmander.Controller.Service_Catalog.Repository;
+               Catalog   : constant Cat_Repo.Service_Catalog_Repository :=
+                 Cat_Repo.Bind (H.Ctrl.DB);
                Cat_Entry :
                  constant Podmander.Controller.Service_Catalog_Entry :=
-                   Get_By_Id (H.Ctrl.DB, Result.Catalog_Id);
+                   Catalog.Get_By_Id (Result.Catalog_Id);
                Ok        : constant Boolean :=
-                 Update_On_Success
-                   (H.Ctrl.DB, Cat_Entry.Id, Cat_Entry.Target_Version);
+                 Catalog.Update_On_Success
+                   (Cat_Entry.Id, Cat_Entry.Target_Version);
                pragma Unreferenced (Ok);
             begin
                Podmander.Logging.Info
@@ -200,9 +212,10 @@ package body Podmander.Controller.Message_Handlers is
             end;
          else
             declare
-               use Podmander.Controller.Service_Catalog.Repository;
-               Ok : constant Boolean :=
-                 Update_On_Failure (H.Ctrl.DB, Result.Catalog_Id);
+               Catalog : constant Cat_Repo.Service_Catalog_Repository :=
+                 Cat_Repo.Bind (H.Ctrl.DB);
+               Ok      : constant Boolean :=
+                 Catalog.Update_On_Failure (Result.Catalog_Id);
                pragma Unreferenced (Ok);
             begin
                Podmander.Logging.Warning

@@ -4,8 +4,9 @@
 with AUnit.Assertions;
 with AUnit.Test_Cases;
 with Ada.Strings.Unbounded;
-with Podmander.Controller.Service.Repository;
-with Podmander.Controller.Service_Catalog.Repository;
+with Podmander.Controller.Repository.Service;
+with Podmander.Controller.Service;
+with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Controller.Stack_Submission;
 with Podmander.Database;
 
@@ -16,8 +17,8 @@ package body Podmander.Controller.Stack_Submission_Tests is
 
    package DB renames Podmander.Database;
    package Submission renames Podmander.Controller.Stack_Submission;
-   package Svc_Repo renames Podmander.Controller.Service.Repository;
-   package Cat_Repo renames Podmander.Controller.Service_Catalog.Repository;
+   package Svc_Repo renames Podmander.Controller.Repository.Service;
+   package Cat_Repo renames Podmander.Controller.Repository.Service_Catalog;
    use type Submission.Submission_Error;
 
    type Stack_Submission_Test is new AUnit.Test_Cases.Test_Case
@@ -49,7 +50,7 @@ package body Podmander.Controller.Stack_Submission_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
       Result : Submission.Submission_Result;
    begin
       Result := Submission.Submit (D, Valid_TOML);
@@ -66,7 +67,7 @@ package body Podmander.Controller.Stack_Submission_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
       Result : Submission.Submission_Result;
    begin
       Result := Submission.Submit (D, Invalid_TOML);
@@ -84,7 +85,7 @@ package body Podmander.Controller.Stack_Submission_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
       Result : Submission.Submission_Result;
    begin
       Result := Submission.Submit (D, No_Service_TOML);
@@ -102,20 +103,23 @@ package body Podmander.Controller.Stack_Submission_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      Result : Submission.Submission_Result;
-      Found  : Podmander.Controller.Service.Service;
-      Cat    : Podmander.Controller.Service_Catalog_Entry;
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Svc_Repo.Service_Repository := Svc_Repo.Bind (D);
+      Entries  : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Result   : Submission.Submission_Result;
+      Found    : Podmander.Controller.Service.Service;
+      Cat      : Podmander.Controller.Service_Catalog_Entry;
    begin
       Result := Submission.Submit (D, Valid_TOML);
       Assert (Result.Ok, "Submit should succeed for valid TOML");
 
       -- Verify the service was registered
-      Found := Svc_Repo.Get_By_Name (D, "web");
+      Found := Services.Get_By_Name ("web");
       Assert (To_String (Found.Name) = "web", "Service 'web' should exist");
 
       -- Verify a catalog entry was created
-      Cat := Cat_Repo.Get_By_Service_Id (D, Found.Id);
+      Cat := Entries.Get_By_Service_Id (Found.Id);
       Assert
         (Cat.Target_Version = Podmander.Controller.Service_Version_Type (1),
          "Target_Version should be 1");
@@ -131,7 +135,7 @@ package body Podmander.Controller.Stack_Submission_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
       Result : Submission.Submission_Result;
    begin
       -- Drop the service_versions table so that Get_Latest_Version
@@ -149,7 +153,7 @@ package body Podmander.Controller.Stack_Submission_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
+      D      : aliased DB.DB_Handle := DB.Open (":memory:");
       Result : Submission.Submission_Result;
    begin
       DB.Execute
@@ -192,14 +196,15 @@ package body Podmander.Controller.Stack_Submission_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D      : DB.DB_Handle := DB.Open (":memory:");
-      First  : Submission.Submission_Result;
-      Second : Submission.Submission_Result;
-      Web    : Podmander.Controller.Service.Service;
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Svc_Repo.Service_Repository := Svc_Repo.Bind (D);
+      First    : Submission.Submission_Result;
+      Second   : Submission.Submission_Result;
+      Web      : Podmander.Controller.Service.Service;
    begin
       First := Submission.Submit (D, Valid_TOML);
       Assert (First.Ok, "fixture service should submit");
-      Web := Svc_Repo.Get_By_Name (D, "web");
+      Web := Services.Get_By_Name ("web");
       DB.Execute
         (D,
          "UPDATE service_versions SET ports = 'not-json'"
@@ -224,12 +229,15 @@ package body Podmander.Controller.Stack_Submission_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
-      First   : Submission.Submission_Result;
-      Target  : Submission.Submission_Result;
-      Other   : Submission.Submission_Result;
-      Web     : Podmander.Controller.Service.Service;
-      Catalog : Podmander.Controller.Service_Catalog_Entry;
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Svc_Repo.Service_Repository := Svc_Repo.Bind (D);
+      Entries  : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      First    : Submission.Submission_Result;
+      Target   : Submission.Submission_Result;
+      Other    : Submission.Submission_Result;
+      Web      : Podmander.Controller.Service.Service;
+      Catalog  : Podmander.Controller.Service_Catalog_Entry;
    begin
       First :=
         Submission.Submit
@@ -241,10 +249,10 @@ package body Podmander.Controller.Stack_Submission_Tests is
            & "ports = [""8080:80""]"
            & ASCII.LF);
       Assert (First.Ok, "initial service should submit");
-      Web := Svc_Repo.Get_By_Name (D, "web");
-      Catalog := Cat_Repo.Get_By_Service_Id (D, Web.Id);
+      Web := Services.Get_By_Name ("web");
+      Catalog := Entries.Get_By_Service_Id (Web.Id);
       Assert
-        (Cat_Repo.Update_On_Success (D, Catalog.Id, 1),
+        (Entries.Update_On_Success (Catalog.Id, 1),
          "initial service should become current");
       Target :=
         Submission.Submit
@@ -276,12 +284,15 @@ package body Podmander.Controller.Stack_Submission_Tests is
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
       pragma Unreferenced (T);
-      D       : DB.DB_Handle := DB.Open (":memory:");
-      First   : Submission.Submission_Result;
-      Target  : Submission.Submission_Result;
-      Other   : Submission.Submission_Result;
-      Web     : Podmander.Controller.Service.Service;
-      Catalog : Podmander.Controller.Service_Catalog_Entry;
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Svc_Repo.Service_Repository := Svc_Repo.Bind (D);
+      Entries  : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      First    : Submission.Submission_Result;
+      Target   : Submission.Submission_Result;
+      Other    : Submission.Submission_Result;
+      Web      : Podmander.Controller.Service.Service;
+      Catalog  : Podmander.Controller.Service_Catalog_Entry;
    begin
       First :=
         Submission.Submit
@@ -293,10 +304,10 @@ package body Podmander.Controller.Stack_Submission_Tests is
            & "ports = [""8080:80""]"
            & ASCII.LF);
       Assert (First.Ok, "initial service should submit");
-      Web := Svc_Repo.Get_By_Name (D, "web");
-      Catalog := Cat_Repo.Get_By_Service_Id (D, Web.Id);
+      Web := Services.Get_By_Name ("web");
+      Catalog := Entries.Get_By_Service_Id (Web.Id);
       Assert
-        (Cat_Repo.Update_On_Success (D, Catalog.Id, 1),
+        (Entries.Update_On_Success (Catalog.Id, 1),
          "initial service should become current");
       Target :=
         Submission.Submit
@@ -309,7 +320,7 @@ package body Podmander.Controller.Stack_Submission_Tests is
            & ASCII.LF);
       Assert (Target.Ok, "new target version should submit");
       Assert
-        (Cat_Repo.Update_On_Success (D, Catalog.Id, 2),
+        (Entries.Update_On_Success (Catalog.Id, 2),
          "new target should become current");
       Other :=
         Submission.Submit

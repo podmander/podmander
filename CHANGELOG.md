@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Controller repositories bind once to the existing SQLite connection
+  without changing transaction ownership (#211)
+
 ## [0.5.0] - 2026-09-22
 
 ### Added

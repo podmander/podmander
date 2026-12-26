@@ -6,11 +6,19 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 with Podmander.Database.Time_Utils;
 
-package body Podmander.Controller.Service_Catalog.Repository is
+package body Podmander.Controller.Repository.Service_Catalog is
 
    use Ada.Strings.Unbounded;
+   use Podmander.Database;
    use Podmander.Database.Time_Utils;
    use Podmander.Types;
+
+   function Bind
+     (Connection : aliased in out Database.DB_Handle)
+      return Service_Catalog_Repository is
+   begin
+      return Bound : Service_Catalog_Repository (Connection'Access);
+   end Bind;
 
    ---------------
    -- Row to entry
@@ -58,7 +66,7 @@ package body Podmander.Controller.Service_Catalog.Repository is
    -----------------
 
    function Create_Entry
-     (DB             : in out DB_Handle;
+     (Self           : Service_Catalog_Repository;
       Service_Id     : Podmander.Controller.Service_Id_Type;
       Node_Id        : Podmander.Controller.Node_Option := (Present => False);
       Target_Version : Podmander.Controller.Service_Version_Type)
@@ -67,13 +75,13 @@ package body Podmander.Controller.Service_Catalog.Repository is
       Now_Str : constant String := Time_To_ISO8601 (Ada.Calendar.Clock);
       QH      : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "INSERT INTO service_catalog "
            & "(service_id, node_id, target_version, updated_at) "
            & "VALUES (?, ?, ?, ?)");
       SEL     : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "SELECT id, service_id, node_id, current_version, "
            & "target_version, state, updated_at "
            & "FROM service_catalog WHERE id = last_insert_rowid()");
@@ -109,12 +117,13 @@ package body Podmander.Controller.Service_Catalog.Repository is
    ---------------
 
    function Get_By_Id
-     (DB : in out DB_Handle; Id : Podmander.Controller.Service_Catalog_Row_Id)
+     (Self : Service_Catalog_Repository;
+      Id   : Podmander.Controller.Service_Catalog_Row_Id)
       return Podmander.Controller.Service_Catalog_Entry
    is
       QH : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "SELECT id, service_id, node_id, current_version, "
            & "target_version, state, updated_at "
            & "FROM service_catalog WHERE id = ?");
@@ -140,12 +149,13 @@ package body Podmander.Controller.Service_Catalog.Repository is
    -----------------------
 
    function Get_By_Service_Id
-     (DB : in out DB_Handle; Service_Id : Podmander.Controller.Service_Id_Type)
+     (Self       : Service_Catalog_Repository;
+      Service_Id : Podmander.Controller.Service_Id_Type)
       return Podmander.Controller.Service_Catalog_Entry
    is
       QH : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "SELECT id, service_id, node_id, current_version, "
            & "target_version, state, updated_at "
            & "FROM service_catalog WHERE service_id = ? LIMIT 1");
@@ -172,12 +182,12 @@ package body Podmander.Controller.Service_Catalog.Repository is
    --------------------
 
    function Get_Unscheduled
-     (DB : in out DB_Handle)
+     (Self : Service_Catalog_Repository)
       return Podmander.Controller.Catalog_Entry_Vectors.Vector
    is
       QH     : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "SELECT id, service_id, node_id, current_version, "
            & "target_version, state, updated_at "
            & "FROM service_catalog WHERE node_id IS NULL");
@@ -194,12 +204,12 @@ package body Podmander.Controller.Service_Catalog.Repository is
    ---------------
 
    function Get_Pending
-     (DB : in out DB_Handle)
+     (Self : Service_Catalog_Repository)
       return Podmander.Controller.Catalog_Entry_Vectors.Vector
    is
       QH     : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "SELECT id, service_id, node_id, current_version, "
            & "target_version, state, updated_at "
            & "FROM service_catalog "
@@ -217,7 +227,7 @@ package body Podmander.Controller.Service_Catalog.Repository is
    ----------------------
 
    function Update_On_Success
-     (DB              : in out DB_Handle;
+     (Self            : Service_Catalog_Repository;
       Id              : Podmander.Controller.Service_Catalog_Row_Id;
       Current_Version : Podmander.Controller.Service_Version_Type)
       return Boolean
@@ -225,7 +235,7 @@ package body Podmander.Controller.Service_Catalog.Repository is
       Now_Str : constant String := Time_To_ISO8601 (Ada.Calendar.Clock);
       QH      : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "UPDATE service_catalog "
            & "SET current_version = ?, state = 3, updated_at = ? "
            & "WHERE id = ?");
@@ -236,7 +246,7 @@ package body Podmander.Controller.Service_Catalog.Repository is
       while Step (QH) loop
          null;
       end loop;
-      return Changes (DB) > 0;
+      return Changes (Self) > 0;
    end Update_On_Success;
 
    ----------------------
@@ -244,13 +254,13 @@ package body Podmander.Controller.Service_Catalog.Repository is
    ----------------------
 
    function Update_On_Failure
-     (DB : in out DB_Handle; Id : Podmander.Controller.Service_Catalog_Row_Id)
-      return Boolean
+     (Self : Service_Catalog_Repository;
+      Id   : Podmander.Controller.Service_Catalog_Row_Id) return Boolean
    is
       Now_Str : constant String := Time_To_ISO8601 (Ada.Calendar.Clock);
       QH      : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "UPDATE service_catalog "
            & "SET state = 2, updated_at = ? "
            & "WHERE id = ?");
@@ -260,7 +270,7 @@ package body Podmander.Controller.Service_Catalog.Repository is
       while Step (QH) loop
          null;
       end loop;
-      return Changes (DB) > 0;
+      return Changes (Self) > 0;
    end Update_On_Failure;
 
    -----------------
@@ -268,14 +278,14 @@ package body Podmander.Controller.Service_Catalog.Repository is
    -----------------
 
    function Assign_Node
-     (DB      : in out DB_Handle;
+     (Self    : Service_Catalog_Repository;
       Id      : Podmander.Controller.Service_Catalog_Row_Id;
       Node_Id : Node_Id_Type) return Boolean
    is
       Now_Str : constant String := Time_To_ISO8601 (Ada.Calendar.Clock);
       QH      : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "UPDATE service_catalog "
            & "SET node_id = ?, updated_at = ? "
            & "WHERE id = ?");
@@ -286,7 +296,7 @@ package body Podmander.Controller.Service_Catalog.Repository is
       while Step (QH) loop
          null;
       end loop;
-      return Changes (DB) > 0;
+      return Changes (Self) > 0;
    end Assign_Node;
 
    ----------------
@@ -294,14 +304,14 @@ package body Podmander.Controller.Service_Catalog.Repository is
    ----------------
 
    function Set_State
-     (DB    : in out DB_Handle;
+     (Self  : Service_Catalog_Repository;
       Id    : Podmander.Controller.Service_Catalog_Row_Id;
       State : Catalog_Entry_State) return Boolean
    is
       Now_Str : constant String := Time_To_ISO8601 (Ada.Calendar.Clock);
       QH      : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "UPDATE service_catalog "
            & "SET state = ?, updated_at = ? "
            & "WHERE id = ?");
@@ -312,7 +322,7 @@ package body Podmander.Controller.Service_Catalog.Repository is
       while Step (QH) loop
          null;
       end loop;
-      return Changes (DB) > 0;
+      return Changes (Self) > 0;
    end Set_State;
 
    --------------------------------
@@ -320,12 +330,12 @@ package body Podmander.Controller.Service_Catalog.Repository is
    --------------------------------
 
    procedure Reset_In_Progress_For_Node
-     (DB : in out DB_Handle; Node_Id : Node_Id_Type)
+     (Self : Service_Catalog_Repository; Node_Id : Node_Id_Type)
    is
       Now_Str : constant String := Time_To_ISO8601 (Ada.Calendar.Clock);
       QH      : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "UPDATE service_catalog "
            & "SET state = 0, updated_at = ? "
            & "WHERE node_id = ? AND state = 1");
@@ -341,11 +351,11 @@ package body Podmander.Controller.Service_Catalog.Repository is
    -- Reset_In_Progress --
    -------------------------
 
-   procedure Reset_In_Progress (DB : in out DB_Handle) is
+   procedure Reset_In_Progress (Self : Service_Catalog_Repository) is
       Now_Str : constant String := Time_To_ISO8601 (Ada.Calendar.Clock);
       QH      : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "UPDATE service_catalog "
            & "SET state = 0, updated_at = ? "
            & "WHERE state = 1");
@@ -361,7 +371,7 @@ package body Podmander.Controller.Service_Catalog.Repository is
    ---------------
 
    function Set_Target
-     (DB             : in out DB_Handle;
+     (Self           : Service_Catalog_Repository;
       Id             : Podmander.Controller.Service_Catalog_Row_Id;
       Target_Version : Podmander.Controller.Service_Version_Type)
       return Boolean
@@ -369,7 +379,7 @@ package body Podmander.Controller.Service_Catalog.Repository is
       Now_Str : constant String := Time_To_ISO8601 (Ada.Calendar.Clock);
       QH      : Query_Handle :=
         Prepare
-          (DB,
+          (Self,
            "UPDATE service_catalog "
            & "SET target_version = ?, state = 0, updated_at = ? "
            & "WHERE id = ?");
@@ -380,7 +390,7 @@ package body Podmander.Controller.Service_Catalog.Repository is
       while Step (QH) loop
          null;
       end loop;
-      return Changes (DB) > 0;
+      return Changes (Self) > 0;
    end Set_Target;
 
-end Podmander.Controller.Service_Catalog.Repository;
+end Podmander.Controller.Repository.Service_Catalog;
