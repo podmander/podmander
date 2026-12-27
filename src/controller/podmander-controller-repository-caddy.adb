@@ -1,14 +1,15 @@
 --  Copyright (C) 2026 Jochen Lillich
 --  SPDX-License-Identifier: Apache-2.0
 
-with Ada.Calendar.Formatting;
 with Ada.Strings.Unbounded;
+with Podmander.Database.Time_Utils;
 
 package body Podmander.Controller.Repository.Caddy is
 
    use Ada.Strings.Unbounded;
    use Podmander.Controller.Caddy;
    use Podmander.Database;
+   use Podmander.Database.Time_Utils;
    use Podmander.Types;
    use type Ada.Calendar.Time;
 
@@ -274,17 +275,6 @@ package body Podmander.Controller.Repository.Caddy is
        then (Present => False)
        else (Present => True, Value => Column_Text (QH, Index)));
 
-   function Midnight_UTC (Date : String) return Ada.Calendar.Time
-   is (Ada.Calendar.Formatting.Value (Date & " 00:00:00"));
-
-   function Encode_Time (Stamp : Ada.Calendar.Time) return String is
-      Image : constant String := Ada.Calendar.Formatting.Image (Stamp);
-      Date  : constant String := Image (1 .. 10);
-   begin
-      --  Store a full-precision Duration from UTC midnight rather than centiseconds.
-      return Date & Duration'Image (Stamp - Midnight_UTC (Date));
-   end Encode_Time;
-
    function Read_Time (QH : Query_Handle; Index : Natural) return Time_Option
    is
    begin
@@ -292,15 +282,9 @@ package body Podmander.Controller.Repository.Caddy is
          return (Present => False);
       end if;
 
-      declare
-         Value : constant String := Column_Text (QH, Index);
-      begin
-         return
-           (Present => True,
-            Value   =>
-              Midnight_UTC (Value (1 .. 10))
-              + Duration'Value (Value (11 .. Value'Last)));
-      end;
+      return
+        (Present => True,
+         Value   => Precise_Text_To_Time (Column_Text (QH, Index)));
    end Read_Time;
 
    function Read_Stage
@@ -417,8 +401,10 @@ package body Podmander.Controller.Repository.Caddy is
            "UPDATE caddy_apply_attempts SET state = ?2, sent_at = ?3, deadline = ?4 WHERE id = ?1");
    begin
       Bind_Int (QH => QH, Index => 2, Value => Attempt_State'Pos (Sent));
-      Bind_Text (QH => QH, Index => 3, Value => Encode_Time (Sent_At));
-      Bind_Text (QH => QH, Index => 4, Value => Encode_Time (Deadline));
+      Bind_Text
+        (QH => QH, Index => 3, Value => Time_To_Precise_Text (Sent_At));
+      Bind_Text
+        (QH => QH, Index => 4, Value => Time_To_Precise_Text (Deadline));
       Finish_Attempt_Update (Self => Self, QH => QH, Id => Id);
    end Record_Send;
 

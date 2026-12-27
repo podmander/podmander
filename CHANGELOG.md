@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without changing transaction ownership (#211)
 - Caddy reconciliation shares an optional-value implementation while keeping
   absent diagnostics distinct from recorded empty diagnostics (#211)
+- Caddy Apply Attempts use shared timestamp conversion without changing
+  their stored format (#213)
 
 ### Fixed
 

@@ -5,6 +5,8 @@ with Ada.Calendar.Formatting;
 
 package body Podmander.Database.Time_Utils is
 
+   use type Ada.Calendar.Time;
+
    ISO8601_Length : constant := 20;
 
    function Is_Digit (C : Character) return Boolean
@@ -54,5 +56,19 @@ package body Podmander.Database.Time_Utils is
       Fixed (11) := ' ';
       return Ada.Calendar.Formatting.Value (Fixed);
    end ISO8601_To_Time;
+
+   function Midnight_UTC (Date : String) return Ada.Calendar.Time
+   is (Ada.Calendar.Formatting.Value (Date & " 00:00:00"));
+
+   function Time_To_Precise_Text (T : Ada.Calendar.Time) return String is
+      Image : constant String := Ada.Calendar.Formatting.Image (T);
+      Date  : constant String := Image (1 .. 10);
+   begin
+      return Date & Duration'Image (T - Midnight_UTC (Date));
+   end Time_To_Precise_Text;
+
+   function Precise_Text_To_Time (S : String) return Ada.Calendar.Time
+   is (Midnight_UTC (S (S'First .. S'First + 9))
+       + Duration'Value (S (S'First + 10 .. S'Last)));
 
 end Podmander.Database.Time_Utils;
