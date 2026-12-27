@@ -26,10 +26,10 @@ package Podmander.Controller.Scheduler is
       Target_Version : Podmander.Controller.Service_Version_Type;
       Strategy       : Podmander.Controller.Strategies.Strategy_Type'Class)
       return Schedule_Result;
-   --  Create or update a catalog entry for the given service, using the
-   --  provided Scheduling Strategy to select the target node.
-   --  If an entry already exists, updates target_version and state = Pending.
-   --  If no entry exists, creates one with current_version = 0.
-   --  Node_Id = 0 when Strategy finds no eligible node (entry unscheduled).
+   --  Create or update a catalog entry for the given service.
+   --  Update the target version and set the state to Pending without changing
+   --  the current version or any existing Node assignment.
+   --  For new and unassigned entries, use the provided Scheduling Strategy.
+   --  Leave the entry unassigned if the strategy finds no eligible Node.
 
 end Podmander.Controller.Scheduler;

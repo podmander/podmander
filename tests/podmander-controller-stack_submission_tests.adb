@@ -3,12 +3,16 @@
 
 with AUnit.Assertions;
 with AUnit.Test_Cases;
+with Ada.Calendar;
 with Ada.Strings.Unbounded;
+with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Node;
 with Podmander.Controller.Repository.Service;
 with Podmander.Controller.Service;
 with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Controller.Stack_Submission;
 with Podmander.Database;
+with Podmander.Types;
 
 package body Podmander.Controller.Stack_Submission_Tests is
 
@@ -334,6 +338,77 @@ package body Podmander.Controller.Stack_Submission_Tests is
       Assert (Other.Ok, "historical port should no longer be reserved");
    end Test_Historical_Version_Releases_Reservation;
 
+   procedure Test_Update_Keeps_Unavailable_Assigned_Node
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      package Agent_Repo renames Podmander.Controller.Repository.Agent;
+      package Node_Repo renames Podmander.Controller.Repository.Node;
+
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Services : constant Svc_Repo.Service_Repository := Svc_Repo.Bind (D);
+      Entries  : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Agents   : constant Agent_Repo.Agent_Repository := Agent_Repo.Bind (D);
+      Nodes    : constant Node_Repo.Node_Repository := Node_Repo.Bind (D);
+      Node_A   : constant Types.Node_Id_Type := Nodes.Create_Or_Get ("node-a");
+      Node_B   : constant Types.Node_Id_Type := Nodes.Create_Or_Get ("node-b");
+      Agent_A  : Types.Agent_Info :=
+        (Name          => To_Unbounded_String ("agent-a"),
+         Connection_Id => To_Unbounded_String ("connection-a"),
+         State         => Types.Registered,
+         Last_Seen     => Ada.Calendar.Clock,
+         Node_Id       => Node_A,
+         others        => <>);
+      Result   : Submission.Submission_Result;
+      Catalog  : Service_Catalog_Entry;
+   begin
+      Agents.Register (Agent_A);
+      Result := Submission.Submit (D, Valid_TOML);
+      Assert
+        (Result.Ok,
+         "initial submission failed: " & To_String (Result.Message));
+      Catalog := Entries.Get_By_Service_Id (Services.Get_By_Name ("web").Id);
+      Assert
+        (Entries.Assign_Node (Catalog.Id, Node_A),
+         "fixture must assign Version 1 to Node A");
+      Assert
+        (Entries.Update_On_Success (Catalog.Id, 1),
+         "fixture must mark Version 1 as deployed");
+
+      declare
+         Persisted_Agents : constant Types.Agent_Maps.Map := Agents.Load_All;
+      begin
+         Agent_A := Types.Agent_Maps.Element (Persisted_Agents.First);
+         Agent_A.State := Types.Lost;
+         Agents.Set_State (Agent_A);
+      end;
+      Agents.Register
+        ((Name          => To_Unbounded_String ("agent-b"),
+          Connection_Id => To_Unbounded_String ("connection-b"),
+          State         => Types.Registered,
+          Last_Seen     => Ada.Calendar.Clock,
+          Node_Id       => Node_B,
+          others        => <>));
+
+      Result :=
+        Submission.Submit
+          (D,
+           "[service.web]" & ASCII.LF & "image = ""nginx:1.28""" & ASCII.LF);
+      Assert
+        (Result.Ok,
+         "Version 2 submission failed: " & To_String (Result.Message));
+      Catalog := Entries.Get_By_Id (Catalog.Id);
+      Assert
+        (Catalog.Assigned_Node = (Present => True, Node_Id => Node_A),
+         "Version 2 must retain the unavailable Node A assignment");
+      Assert
+        (Catalog.Current_Version = (Present => True, Version => 1),
+         "Version 1 must remain current");
+      Assert (Catalog.Target_Version = 2, "Version 2 must become the target");
+      Assert (Catalog.State = Pending, "Version 2 must remain pending");
+   end Test_Update_Keeps_Unavailable_Assigned_Node;
+
    ------------------------------------
    -- Register tests
    ------------------------------------
@@ -378,6 +453,10 @@ package body Podmander.Controller.Stack_Submission_Tests is
         (T,
          Test_Historical_Version_Releases_Reservation'Access,
          "Historical version releases its host-port reservation");
+      Register_Routine
+        (T,
+         Test_Update_Keeps_Unavailable_Assigned_Node'Access,
+         "Service update keeps its unavailable assigned node");
    end Register_Tests;
 
    Result : aliased AUnit.Test_Suites.Test_Suite;

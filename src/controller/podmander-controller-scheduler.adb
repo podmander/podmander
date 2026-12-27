@@ -31,52 +31,57 @@ package body Podmander.Controller.Scheduler is
       Strategy       : Podmander.Controller.Strategies.Strategy_Type'Class)
       return Schedule_Result
    is
-      Selected : constant Podmander.Controller.Node_Option :=
-        Strategy.Select_Node
-          (Agents         => Agents,
-           Service_Id     => Service_Id,
-           Target_Version => Target_Version);
+      Existing : Podmander.Controller.Service_Catalog_Entry;
+
+      function Select_Node return Podmander.Controller.Node_Option
+      is (Strategy.Select_Node
+            (Agents         => Agents,
+             Service_Id     => Service_Id,
+             Target_Version => Target_Version));
    begin
       begin
-         --  Try to update an existing entry
-         declare
-            Existing : constant Podmander.Controller.Service_Catalog_Entry :=
-              Catalog.Get_By_Service_Id (Service_Id);
-            Updated  : Boolean;
-            pragma Unreferenced (Updated);
-         begin
-            Updated := Catalog.Set_Target (Existing.Id, Target_Version);
-
-            if Selected.Present then
-               Updated := Catalog.Assign_Node (Existing.Id, Selected.Node_Id);
+         Existing := Catalog.Get_By_Service_Id (Service_Id);
+      exception
+         when E : Podmander.Database.Database_Error =>
+            if Parse_Error (E).Kind /= Not_Found then
+               raise;
             end if;
 
             return
               (Ok            => True,
-               Catalog_Entry => Catalog.Get_By_Id (Existing.Id),
+               Catalog_Entry =>
+                 Catalog.Create_Entry
+                   (Service_Id     => Service_Id,
+                    Node_Id        => Select_Node,
+                    Target_Version => Target_Version),
                Error         => None);
-         end;
-      exception
-         when E : Podmander.Database.Database_Error =>
-            declare
-               Info : constant Error_Info := Parse_Error (E);
-            begin
-               if Info.Kind = Not_Found then
-                  return
-                    (Ok            => True,
-                     Catalog_Entry =>
-                       Catalog.Create_Entry
-                         (Service_Id     => Service_Id,
-                          Node_Id        => Selected,
-                          Target_Version => Target_Version),
-                     Error         => None);
-               end if;
-            end;
-            return
-              (Ok            => False,
-               Catalog_Entry => Dummy_Entry,
-               Error         => Database_Error);
       end;
+
+      declare
+         Selected : constant Podmander.Controller.Node_Option :=
+           (if Existing.Assigned_Node.Present
+            then (Present => False)
+            else Select_Node);
+         Updated  : Boolean;
+         pragma Unreferenced (Updated);
+      begin
+         Updated := Catalog.Set_Target (Existing.Id, Target_Version);
+
+         if Selected.Present then
+            Updated := Catalog.Assign_Node (Existing.Id, Selected.Node_Id);
+         end if;
+
+         return
+           (Ok            => True,
+            Catalog_Entry => Catalog.Get_By_Id (Existing.Id),
+            Error         => None);
+      end;
+   exception
+      when Podmander.Database.Database_Error =>
+         return
+           (Ok            => False,
+            Catalog_Entry => Dummy_Entry,
+            Error         => Database_Error);
    end Schedule;
 
 end Podmander.Controller.Scheduler;

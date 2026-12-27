@@ -38,9 +38,9 @@ Deployment_Command can be delivered to the assigned Node.
   loads the Service row, computes the next Service Version number, and persists
   the immutable Service Version snapshot.
 - `Scheduler` owns persistence of placement decisions into the Service Catalog.
-  It delegates only Node selection to a pluggable `Strategies.Strategy_Type`
-  using a bound Agent repository. `First_Available` selects the first
-  Registered Agent's Node.
+  It delegates Node selection for unassigned entries to a pluggable
+  `Strategies.Strategy_Type` using a bound Agent repository. `First_Available`
+  selects the first Registered Agent's Node.
 - `Supervisor` is the reconciliation component. Each tick schedules entries
   with no assigned Node, then deploys Pending entries that have an assigned Node
   and a Registered Agent.
@@ -76,9 +76,9 @@ Deployment_Command can be delivered to the assigned Node.
     - `Stack_Submission.Submit` parses TOML into an ASD, binds Service and
       Service Catalog repositories to its connection, and calls `Registrar` and
       `Scheduler.Schedule` within one transaction.
-   - `Scheduler.Schedule` selects a Node option, updates an existing Service
-     Catalog entry to the new target version and Pending state, or creates a new
-     entry with optional assigned Node.
+    - `Scheduler.Schedule` updates an existing Service Catalog entry to the new
+      target version and Pending state without changing its assigned Node.
+      New and previously unassigned entries get a Node if one is available.
    - The caller receives Stack_Submission_Result for acceptance/failure only;
      actual deployment is asynchronous.
 4. Reconciliation and deployment:

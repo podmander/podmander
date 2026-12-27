@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Caddy reconciliation shares an optional-value implementation while keeping
   absent diagnostics distinct from recorded empty diagnostics (#211)
 
+### Fixed
+
+- Service updates preserve the assigned Node, even when its Agent is
+  unavailable (#227)
+
 ## [0.5.0] - 2026-09-22
 
 ### Added
