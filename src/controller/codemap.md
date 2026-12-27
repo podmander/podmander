@@ -42,9 +42,9 @@ Deployment_Command can be delivered to the assigned Node.
   `Strategies.Strategy_Type` using a bound Agent repository. `First_Available`
   selects the first Registered Agent's Node.
 - `Supervisor` is the reconciliation component. Each tick schedules entries
-  with no assigned Node, ensures a Caddy Component for each Node assigned an
-  Ingress-bearing Service, and deploys Pending entries that have an assigned
-  Node and a Registered Agent.
+  with no assigned Node, initializes and reconciles each Node's Caddy
+  Component, and deploys Pending entries that have an assigned Node and a
+  Registered Agent.
 - `Enrollment_Authority` isolates controller identity and authorization:
   certificate bootstrap/public key, join-token generation, registration secret
   bootstrap, and shared-secret checks for Agent registration and
@@ -83,15 +83,18 @@ Deployment_Command can be delivered to the assigned Node.
    - The caller receives Stack_Submission_Result for acceptance/failure only;
      actual deployment is asynchronous.
 4. Reconciliation and deployment:
-    - `Supervisor.Tick` first schedules unscheduled Service Catalog entries using
-      First_Available.
-    - `Repository.Caddy` initializes missing Components for Nodes with Ingress
-      in an assigned Service's target or current Version. This does not depend
-      on Agent availability and does not render a Caddyfile.
-    - The Supervisor then loads Pending entries. For each assigned entry, it finds a
-     Registered Agent for the assigned Node, loads the target Service Version and
-     Service name, renders a Quadlet, sends Deployment_Command through the
-     control channel, and marks the entry In_Progress.
+   - `Supervisor.Tick` first schedules unscheduled Service Catalog entries
+     using First_Available.
+   - `Repository.Caddy` initializes missing Components for Nodes with Ingress
+     in an assigned Service's target or current Version, regardless of Agent
+     availability.
+   - `Caddy.Reconciliation` renders each Component's local routes from
+     successful current Service Versions. It saves changed bytes as a
+     desired Version without contacting the Agent.
+   - The Supervisor then loads Pending entries. For each assigned entry, it
+     finds a Registered Agent for the assigned Node, loads the target Service
+     Version and Service name, renders a Quadlet, sends Deployment_Command
+     through the control channel, and marks the entry In_Progress.
    - Deployment_Result with a real `catalog_id` updates the Service Catalog:
      success sets `current_version` to the target and state Deployed; failure
      sets state Failed. Legacy results without a catalog id are logged only.

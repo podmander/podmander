@@ -1,7 +1,6 @@
 --  Copyright (C) 2026 Jochen Lillich
 --  SPDX-License-Identifier: Apache-2.0
 
-with Ada.Strings.Unbounded;
 with Podmander.Config;
 
 package Podmander.Generators.Caddy is
@@ -10,10 +9,7 @@ package Podmander.Generators.Caddy is
    function Render
      (Host : String; Port : Podmander.Config.Port_Number) return String;
 
-   type Route is record
-      Host : Ada.Strings.Unbounded.Unbounded_String;
-      Port : Podmander.Config.Port_Number;
-   end record;
+   subtype Route is Podmander.Config.Ingress_Route;
 
    type Route_Array is array (Positive range <>) of Route;
 

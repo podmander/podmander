@@ -4,9 +4,18 @@
 --  Repository for Service_Catalog_Entry persistence.
 --  The catalog is the single source of truth for deployment intent and status.
 
+with Ada.Containers.Vectors;
+with Podmander.Config;
 with Podmander.Types;
 
 package Podmander.Controller.Repository.Service_Catalog is
+
+   package Ingress_Route_Vectors is new
+     Ada.Containers.Vectors
+       (Index_Type   => Positive,
+        Element_Type => Podmander.Config.Ingress_Route);
+
+   Invalid_Ingress_Route : exception;
 
    type Service_Catalog_Repository (<>) is new Repository with private;
 
@@ -48,6 +57,13 @@ package Podmander.Controller.Repository.Service_Catalog is
      (Self : Service_Catalog_Repository)
       return Podmander.Controller.Catalog_Entry_Vectors.Vector;
    -- Return all catalog entries where state = Pending.
+
+   function Current_Ingress_Routes
+     (Self    : Service_Catalog_Repository;
+      Node_Id : Podmander.Types.Node_Id_Type)
+      return Ingress_Route_Vectors.Vector;
+   --  Resolve routes from assigned current Versions regardless of entry state.
+   --  Raise Invalid_Ingress_Route on invalid persisted route data.
 
    function Update_On_Success
      (Self            : Service_Catalog_Repository;

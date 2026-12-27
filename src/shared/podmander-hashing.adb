@@ -9,8 +9,7 @@ package body Podmander.Hashing is
    use type SE.Storage_Offset;
    Hex_Characters : constant String := "0123456789abcdef";
 
-   function SHA256_Hex
-     (Data : SE.Storage_Array) return String is
+   function SHA256_Hex (Data : SE.Storage_Array) return String is
       Input  : SE.Storage_Array (0 .. Data'Length - 1);
       Ctx    : SHA256.Context;
       Digest : SHA256.Digest;
@@ -29,12 +28,24 @@ package body Podmander.Hashing is
             Value : constant Natural := Natural (Digest (I));
             Pos   : constant Natural := Natural (I - Digest'First) * 2 + 1;
          begin
-            Result (Pos)     := Hex_Characters (Value / 16 + 1);
+            Result (Pos) := Hex_Characters (Value / 16 + 1);
             Result (Pos + 1) := Hex_Characters (Value mod 16 + 1);
          end;
       end loop;
 
       return Result;
+   end SHA256_Hex;
+
+   function SHA256_Hex (Data : String) return String is
+      Bytes :
+        SE.Storage_Array
+          (SE.Storage_Offset (Data'First) .. SE.Storage_Offset (Data'Last));
+   begin
+      for I in Data'Range loop
+         Bytes (SE.Storage_Offset (I)) :=
+           SE.Storage_Element (Character'Pos (Data (I)));
+      end loop;
+      return SHA256_Hex (Bytes);
    end SHA256_Hex;
 
 end Podmander.Hashing;

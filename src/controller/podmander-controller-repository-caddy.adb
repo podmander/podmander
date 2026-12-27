@@ -103,6 +103,20 @@ package body Podmander.Controller.Repository.Caddy is
       end loop;
    end Ensure_Ingress_Components;
 
+   function Component_Nodes
+     (Self : Caddy_Repository) return Node_Id_Vectors.Vector
+   is
+      QH     : Query_Handle :=
+        Prepare
+          (Self, "SELECT node_id FROM caddy_components ORDER BY node_id");
+      Result : Node_Id_Vectors.Vector;
+   begin
+      while Step (QH) loop
+         Result.Append (Node_Id_Type (Column_Int (QH, 0)));
+      end loop;
+      return Result;
+   end Component_Nodes;
+
    function Load_Component
      (Self : Caddy_Repository; Node_Id : Node_Id_Type) return Caddy_Component
    is
@@ -201,6 +215,23 @@ package body Podmander.Controller.Repository.Caddy is
          Source           => Configuration_Source'Val (Column_Int (QH, 2)),
          Previous_Version => Read_Version (QH, 3));
    end Load_Version;
+
+   function Latest_Version
+     (Self : Caddy_Repository; Node_Id : Node_Id_Type)
+      return Configuration_Version_Option
+   is
+      QH : Query_Handle :=
+        Prepare
+          (Self,
+           "SELECT number FROM caddy_configuration_versions WHERE node_id = ? "
+           & "ORDER BY number DESC LIMIT 1");
+   begin
+      Bind_Int (QH => QH, Index => 1, Value => Integer (Node_Id));
+      if Step (QH) then
+         return Read_Version (QH, 0);
+      end if;
+      return (Present => False);
+   end Latest_Version;
 
    procedure Set_Availability
      (Self         : Caddy_Repository;

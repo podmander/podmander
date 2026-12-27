@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   diagnostic bytes exactly (#211)
 - Nodes assigned an Ingress-bearing Service get their own Caddy Component
   before deployment succeeds (#213)
+- The Controller saves a desired Caddyfile per Ingress Node from its
+  successfully deployed Service Versions, even while the Agent is offline
+  (#215)
 
 ### Changed
 

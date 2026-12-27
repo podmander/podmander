@@ -2,8 +2,12 @@
 --  SPDX-License-Identifier: Apache-2.0
 
 with Ada.Calendar;
+with Ada.Containers.Indefinite_Ordered_Sets;
+with Ada.Exceptions;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
+with Podmander.Config.Ingress;
+with Podmander.Controller.Service.Json_Utils;
 with Podmander.Database.Time_Utils;
 
 package body Podmander.Controller.Repository.Service_Catalog is
@@ -221,6 +225,84 @@ package body Podmander.Controller.Repository.Service_Catalog is
       end loop;
       return Result;
    end Get_Pending;
+
+   function Resolve_Ingress_Route
+     (Host : String; Port_Name : String; Named_Ports_JSON : String)
+      return Ingress_Route
+   is
+      use Podmander.Controller.Service.Json_Utils;
+
+      Normalized  : String (Host'Range);
+      Ports       : Named_Port_Array (1 .. MAX_NAMED_PORTS_ENTRIES);
+      Ports_Count : Natural;
+      Port_Index  : Natural := 0;
+   begin
+      if not Config.Ingress.Normalize_Host (Host, Normalized)
+        or else Host /= Normalized
+      then
+         raise Invalid_Ingress_Route with "invalid or non-normalized hostname";
+      end if;
+      if Port_Name = "" then
+         raise Invalid_Ingress_Route with "missing Ingress port name";
+      end if;
+
+      Parse_Named_Port_Array (Named_Ports_JSON, Ports, Ports_Count);
+      for I in 1 .. Ports_Count loop
+         if Ports (I).Name = Port_Name then
+            if Port_Index /= 0 then
+               raise Invalid_Ingress_Route with "ambiguous Ingress Named Port";
+            end if;
+            Port_Index := I;
+         end if;
+      end loop;
+      if Port_Index = 0 then
+         raise Invalid_Ingress_Route with "Ingress Named Port not found";
+      end if;
+
+      return
+        (Host => To_Unbounded_String (Host), Port => Ports (Port_Index).Host);
+   exception
+      when E : Podmander.Controller.Service.Json_Utils.Parse_Error =>
+         raise Invalid_Ingress_Route with Ada.Exceptions.Exception_Message (E);
+   end Resolve_Ingress_Route;
+
+   function Current_Ingress_Routes
+     (Self : Service_Catalog_Repository; Node_Id : Node_Id_Type)
+      return Ingress_Route_Vectors.Vector
+   is
+      package Host_Sets is new
+        Ada.Containers.Indefinite_Ordered_Sets (Element_Type => String);
+
+      QH     : Query_Handle :=
+        Prepare
+          (Self,
+           "SELECT v.ingress_host, v.ingress_port_name, v.named_ports "
+           & "FROM service_catalog AS c "
+           & "JOIN service_versions AS v ON v.service_id = c.service_id "
+           & "AND v.version = c.current_version "
+           & "WHERE c.node_id = ? AND (v.ingress_host <> '' OR v.ingress_port_name <> '')");
+      Hosts  : Host_Sets.Set;
+      Result : Ingress_Route_Vectors.Vector;
+   begin
+      Bind_Int (QH => QH, Index => 1, Value => Integer (Node_Id));
+      while Step (QH) loop
+         declare
+            Host  : constant String := Column_Bytes (QH, 0);
+            Route : constant Ingress_Route :=
+              Resolve_Ingress_Route
+                (Host             => Host,
+                 Port_Name        => Column_Bytes (QH, 1),
+                 Named_Ports_JSON => Column_Bytes (QH, 2));
+         begin
+            if Hosts.Contains (Host) then
+               raise Invalid_Ingress_Route with "duplicate Ingress hostname";
+            end if;
+            Hosts.Insert (Host);
+            Result.Append (Route);
+         end;
+      end loop;
+      return Result;
+   end Current_Ingress_Routes;
 
    ----------------------
    -- Update_On_Success

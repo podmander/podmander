@@ -2,10 +2,18 @@
 --  SPDX-License-Identifier: Apache-2.0
 
 with Ada.Calendar;
+with Ada.Containers.Vectors;
 with Podmander.Controller.Caddy;
 with Podmander.Types;
 
 package Podmander.Controller.Repository.Caddy is
+
+   use type Podmander.Types.Node_Id_Type;
+
+   package Node_Id_Vectors is new
+     Ada.Containers.Vectors
+       (Index_Type   => Positive,
+        Element_Type => Podmander.Types.Node_Id_Type);
 
    type Caddy_Repository (<>) is new Repository with private;
 
@@ -21,6 +29,10 @@ package Podmander.Controller.Repository.Caddy is
    procedure Ensure_Ingress_Components (Self : Caddy_Repository);
    --  Initialize missing Components for Nodes assigned a Service with Ingress
    --  in its current or target Version.
+
+   function Component_Nodes
+     (Self : Caddy_Repository) return Node_Id_Vectors.Vector;
+   --  Return all existing Component Node IDs, including those without routes.
 
    function Load_Component
      (Self : Caddy_Repository; Node_Id : Podmander.Types.Node_Id_Type)
@@ -43,6 +55,11 @@ package Podmander.Controller.Repository.Caddy is
       Number  : Podmander.Controller.Caddy.Version_Number)
       return Podmander.Controller.Caddy.Configuration_Version;
    --  Raise Database_Error with Not_Found for an absent scoped Version.
+
+   function Latest_Version
+     (Self : Caddy_Repository; Node_Id : Podmander.Types.Node_Id_Type)
+      return Podmander.Controller.Caddy.Configuration_Version_Option;
+   --  Return the highest stored Version number, independent of both pointers.
 
    procedure Set_Availability
      (Self         : Caddy_Repository;

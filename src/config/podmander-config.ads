@@ -39,6 +39,12 @@ package Podmander.Config is
       Port_Name : Unbounded_String;
    end record;
 
+   type Ingress_Route is record
+      Host : Unbounded_String;
+      Port : Port_Number;
+   end record;
+   --  A normalized hostname and the resolved published host port.
+
    type Env_Entry is record
       Key   : Unbounded_String;
       Value : Unbounded_String;

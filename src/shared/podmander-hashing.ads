@@ -8,4 +8,7 @@ package Podmander.Hashing is
    function SHA256_Hex
      (Data : System.Storage_Elements.Storage_Array) return String;
 
+   function SHA256_Hex (Data : String) return String;
+   --  Hash each Character as one byte, without encoding or normalization.
+
 end Podmander.Hashing;

@@ -2,6 +2,7 @@
 --  SPDX-License-Identifier: Apache-2.0
 
 with Ada.Containers.Generic_Array_Sort;
+with Ada.Strings.Unbounded;
 
 package body Podmander.Generators.Caddy is
 
@@ -10,20 +11,24 @@ package body Podmander.Generators.Caddy is
    ------------
 
    function Render
-     (Host : String; Port : Podmander.Config.Port_Number) return String
-   is
+     (Host : String; Port : Podmander.Config.Port_Number) return String is
    begin
-      return Host & " {" & ASCII.LF
-        & "    reverse_proxy " & IPV4_LOOPBACK & ":" & Port_Text (Port)
+      return
+        Host
+        & " {"
         & ASCII.LF
-        & "}" & ASCII.LF;
+        & "    reverse_proxy "
+        & IPV4_LOOPBACK
+        & ":"
+        & Port_Text (Port)
+        & ASCII.LF
+        & "}"
+        & ASCII.LF;
    end Render;
 
    function Bind (Routes : Route_Array) return Caddy_Generator is
    begin
-      return (Generator with
-         Route_Count => Routes'Length,
-         Routes      => Routes);
+      return (Generator with Route_Count => Routes'Length, Routes => Routes);
    end Bind;
 
    overriding
@@ -54,7 +59,7 @@ package body Podmander.Generators.Caddy is
       return To_String (Content);
    end Render;
 
-   function Render (Routes : Route_Array) return String is
-     (Render (Bind (Routes)));
+   function Render (Routes : Route_Array) return String
+   is (Render (Bind (Routes)));
 
 end Podmander.Generators.Caddy;

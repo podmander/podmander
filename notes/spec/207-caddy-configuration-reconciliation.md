@@ -213,17 +213,27 @@ http:// {
 This valid, no-route Caddyfile prevents removed routes from remaining active.
 
 Compare the rendered bytes with the Component's latest Configuration Version,
-not with the last confirmed active Version. If there is no latest Version or
-the bytes differ, append a Version and set it as desired in the same Controller
-transaction. The new Version's predecessor is the last confirmed active
-Version, if any. Reconciliation does not change the confirmed active reference
-or create an Apply Attempt.
+not with the last confirmed active Version. With no existing Version, wait
+until there is at least one eligible route. Otherwise, append a Version only
+when the bytes change, including when removing the final route. Append the
+Version and set it as desired in the same Controller transaction. The new
+Version's predecessor is the last confirmed active Version, if any.
+Reconciliation does not change the confirmed active reference or create an
+Apply Attempt.
+
+The Service Catalog supplies resolved routes from each Node's current Service
+Versions. The Caddy generator owns serialization, not route eligibility. The
+Controller reconciles existing Components, including Nodes with no routes, so
+removing the last route can publish a no-route Version.
+
+An invalid route snapshot or a failed Version write leaves the affected
+Component's history and desired pointer unchanged. Other Components can
+still reconcile.
 
 ## Reconciliation and delivery
 
-1. Render each affected Component's local route snapshot and create a new
-   desired Version only if its bytes differ from that Component's latest
-   Version or it has no Version yet.
+1. Reconcile each affected Component's local route snapshot using the rendering
+   and version rules above.
 2. If a Component's Node has no registered Agent, set its availability to
    `Unavailable`; retain its desired Version and create no Attempt for it.
 3. When that same Node registers, set availability to `Available`. A Component

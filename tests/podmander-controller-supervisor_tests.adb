@@ -10,6 +10,7 @@ with AUnit.Assertions;
 with AUnit.Test_Cases;
 with Ada.Calendar;
 with Ada.Strings.Unbounded;
+with Ada.Text_IO;
 with CZMQ.Certificates;
 with CZMQ.Messages;
 with CZMQ.Sockets;
@@ -24,6 +25,7 @@ with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Controller.Stack_Submission;
 with Podmander.Controller.Supervisor;
 with Podmander.Database;
+with Podmander.Logging;
 with Podmander.Messages;
 with Podmander.Messages.All_Kinds;
 pragma Unreferenced (Podmander.Messages.All_Kinds);
@@ -507,6 +509,422 @@ package body Podmander.Controller.Supervisor_Tests is
       end;
    end Test_Tick_Adds_Caddy_When_Assigned_Service_Gains_Ingress;
 
+   procedure Test_Tick_Persists_First_Desired_Caddy_Version
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use type Caddy.Configuration_Version;
+      use type Caddy.Version_Number;
+
+      LF               : constant Character := ASCII.LF;
+      Expected_Content : constant String :=
+        "www.example.com {"
+        & LF
+        & "    reverse_proxy 127.0.0.1:8080"
+        & LF
+        & "}"
+        & LF;
+      --  SHA-256 of the literal Caddyfile above, computed with sha256sum.
+      Expected_Hash    : constant Caddy.Content_Hash :=
+        "b438351413b0a4a98ff3d12ab1fb18aa42cfb300fb32bc2a68998804db21735d";
+      D                : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog          : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Services         : constant Svc_Repo.Service_Repository :=
+        Svc_Repo.Bind (D);
+      Caddies          : constant Repository.Caddy.Caddy_Repository :=
+        Repository.Caddy.Bind (D);
+      Node             : constant Node_Id_Type := Seed_Node (D, "node-1");
+      Chan             : Podmander.Control_Channel.Channel;
+      Result           : constant Stack_Submission.Submission_Result :=
+        Stack_Submission.Submit
+          (D,
+           "[service.web]"
+           & LF
+           & "image = ""nginx:latest"""
+           & LF
+           & "ports = { http = { host = 8080, container = 80 } }"
+           & LF
+           & "[service.web.ingress]"
+           & LF
+           & "host = ""WWW.Example.COM"""
+           & LF
+           & "port = ""http"""
+           & LF);
+   begin
+      Assert (Result.Ok, "Ingress fixture: " & To_String (Result.Message));
+      declare
+         Cat : constant Service_Catalog_Entry :=
+           Catalog.Get_By_Service_Id (Services.Get_By_Name ("web").Id);
+      begin
+         Assert
+           (Catalog.Assign_Node (Cat.Id, Node),
+            "Fixture must assign the Ingress Service to the Node");
+         Assert
+           (Catalog.Update_On_Success (Cat.Id, Cat.Target_Version),
+            "Fixture must record the successful Service deployment");
+      end;
+
+      Supervisor.Tick (D, Chan);
+
+      declare
+         Component : constant Caddy.Caddy_Component :=
+           Caddies.Load_Component (Node);
+      begin
+         Assert
+           (Component.Node_Id = Node, "Component must use the assigned Node");
+         Assert
+           (Component.Desired_Version.Present
+            and then Component.Desired_Version.Value = 1,
+            "Tick must persist desired Caddy Configuration Version 1 without a registered Agent");
+         Assert
+           (not Component.Known_Active_Version.Present,
+            "Tick must not mark the desired Version as known active");
+
+         declare
+            Version : constant Caddy.Configuration_Version :=
+              Caddies.Load_Version (Node, Component.Desired_Version.Value);
+         begin
+            Assert
+              (Version
+               = (Node_Id          => Node,
+                  Number           => 1,
+                  Content          => To_Unbounded_String (Expected_Content),
+                  Hash             => Expected_Hash,
+                  Source           => Caddy.Reconcile,
+                  Previous_Version => (Present => False)),
+               "Version 1 must store the canonical Caddyfile, its SHA-256, Reconcile source, and no predecessor");
+         end;
+      end;
+   end Test_Tick_Persists_First_Desired_Caddy_Version;
+
+   procedure Test_Tick_Versions_Caddy_From_Current_Ingress_Per_Node
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use type Caddy.Configuration_Version_Option;
+      use type DB.Error_Kind;
+
+      LF              : constant Character := ASCII.LF;
+      Initial_A       : constant String :=
+        "web.example.com {"
+        & LF
+        & "    reverse_proxy 127.0.0.1:8080"
+        & LF
+        & "}"
+        & LF;
+      Initial_B       : constant String :=
+        "api.example.com {"
+        & LF
+        & "    reverse_proxy 127.0.0.1:8081"
+        & LF
+        & "}"
+        & LF;
+      Changed_A       : constant String :=
+        "new.example.com {"
+        & LF
+        & "    reverse_proxy 127.0.0.1:8082"
+        & LF
+        & "}"
+        & LF;
+      Empty_Caddyfile : constant String := "http:// {" & LF & "}" & LF;
+      First_Version   : constant Caddy.Configuration_Version_Option :=
+        (Present => True, Value => 1);
+      D               : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog         : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Services        : constant Svc_Repo.Service_Repository :=
+        Svc_Repo.Bind (D);
+      Caddies         : constant Repository.Caddy.Caddy_Repository :=
+        Repository.Caddy.Bind (D);
+      Node_A          : constant Node_Id_Type := Seed_Node (D, "node-a");
+      Node_B          : constant Node_Id_Type := Seed_Node (D, "node-b");
+      Chan            : Podmander.Control_Channel.Channel;
+
+      function Submit_Service
+        (Name, Host_Port : String; Host : String := "")
+         return Service_Catalog_Entry
+      is
+         Service_Config : constant String :=
+           "[service."
+           & Name
+           & "]"
+           & LF
+           & "image = ""nginx:latest"""
+           & LF
+           & "ports = { http = { host = "
+           & Host_Port
+           & ", container = 80 } }"
+           & LF;
+         Ingress_Config : constant String :=
+           (if Host = ""
+            then ""
+            else
+              "[service."
+              & Name
+              & ".ingress]"
+              & LF
+              & "host = """
+              & Host
+              & """"
+              & LF
+              & "port = ""http"""
+              & LF);
+         Result         : constant Stack_Submission.Submission_Result :=
+           Stack_Submission.Submit (D, Service_Config & Ingress_Config);
+      begin
+         Assert
+           (Result.Ok, Name & " submission: " & To_String (Result.Message));
+         return Catalog.Get_By_Service_Id (Services.Get_By_Name (Name).Id);
+      end Submit_Service;
+
+      procedure Record_Deployment (Entry_Snapshot : Service_Catalog_Entry) is
+      begin
+         Assert
+           (Catalog.Update_On_Success
+              (Entry_Snapshot.Id, Entry_Snapshot.Target_Version),
+            "Fixture must record the successful Service deployment");
+      end Record_Deployment;
+
+      procedure Assert_Desired
+        (Node     : Node_Id_Type;
+         Number   : Caddy.Version_Number;
+         Content  : String;
+         Context  : String;
+         Previous : Caddy.Configuration_Version_Option := (Present => False))
+      is
+         Component : constant Caddy.Caddy_Component :=
+           Caddies.Load_Component (Node);
+      begin
+         Assert
+           (Component.Desired_Version = (Present => True, Value => Number),
+            Context & ": wrong desired Version number");
+         declare
+            Version : constant Caddy.Configuration_Version :=
+              Caddies.Load_Version (Node, Number);
+         begin
+            Assert
+              (To_String (Version.Content) = Content,
+               Context & ": wrong canonical Caddyfile bytes");
+            Assert
+              (Version.Previous_Version = Previous,
+               Context & ": wrong predecessor");
+         end;
+      end Assert_Desired;
+
+      procedure Assert_A_Still_At_Baseline (Context : String) is
+         Unexpected : Caddy.Configuration_Version;
+         pragma Unreferenced (Unexpected);
+      begin
+         Assert_Desired (Node_A, 1, Initial_A, Context);
+         begin
+            Unexpected := Caddies.Load_Version (Node_A, 2);
+            Assert (False, Context & ": must not append a hidden Version 2");
+         exception
+            when E : DB.Database_Error =>
+               if DB.Parse_Error (E).Kind /= DB.Not_Found then
+                  raise;
+               end if;
+         end;
+      end Assert_A_Still_At_Baseline;
+
+      Web : constant Service_Catalog_Entry :=
+        Submit_Service ("web", "8080", "web.example.com");
+      API : constant Service_Catalog_Entry :=
+        Submit_Service ("api", "8081", "api.example.com");
+   begin
+      Assert (Catalog.Assign_Node (Web.Id, Node_A), "Assign web to Node A");
+      Assert (Catalog.Assign_Node (API.Id, Node_B), "Assign api to Node B");
+      Record_Deployment (Web);
+      Record_Deployment (API);
+      Supervisor.Tick (D, Chan);
+      Assert_Desired (Node_A, 1, Initial_A, "Node A baseline");
+      Assert_Desired (Node_B, 1, Initial_B, "Node B baseline");
+      --  Supply a confirmed predecessor without exercising Caddy delivery.
+      Caddies.Set_Known_Active_Version (Node_A, First_Version);
+
+      declare
+         Change : constant Service_Catalog_Entry :=
+           Submit_Service ("web", "8082", "new.example.com");
+      begin
+         Assert
+           (Change.Id = Web.Id
+            and then Change.Target_Version > Web.Target_Version
+            and then Change.State = Pending
+            and then Change.Assigned_Node
+                     = (Present => True, Node_Id => Node_A),
+            "Fixture must submit a pending update to the Service on Node A");
+         Supervisor.Tick (D, Chan);
+         Assert_A_Still_At_Baseline ("Pending Service update");
+
+         Assert
+           (Catalog.Update_On_Failure (Change.Id),
+            "Fixture must record the failed Service deployment");
+         Supervisor.Tick (D, Chan);
+         Assert_A_Still_At_Baseline ("Failed Service update");
+         Supervisor.Tick (D, Chan);
+         Assert_A_Still_At_Baseline ("Repeated Tick after failure");
+
+         Record_Deployment (Change);
+      end;
+      Supervisor.Tick (D, Chan);
+      Assert_Desired (Node_A, 2, Changed_A, "Deployed update", First_Version);
+      Assert
+        (Caddies.Load_Component (Node_A).Known_Active_Version = First_Version,
+         "Rendering Version 2 must not move Node A's known-active reference");
+
+      Record_Deployment (Submit_Service ("web", "8082"));
+      Supervisor.Tick (D, Chan);
+      Assert_Desired
+        (Node_A, 3, Empty_Caddyfile, "Removed last Ingress", First_Version);
+      Assert
+        (Caddies.Load_Component (Node_A).Known_Active_Version = First_Version,
+         "Removing the last Ingress must not move Node A's known-active reference");
+      Assert_Desired (Node_B, 1, Initial_B, "Node B after changes on Node A");
+   end Test_Tick_Versions_Caddy_From_Current_Ingress_Per_Node;
+
+   procedure Test_Tick_Rolls_Back_Caddy_When_Desired_Write_Fails
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use type Caddy.Configuration_Version_Option;
+      package IO renames Ada.Text_IO;
+
+      Diagnostic : constant String := "fixture rejected Node A Caddy desired";
+      First      : constant Caddy.Configuration_Version_Option :=
+        (Present => True, Value => 1);
+      LF         : constant Character := ASCII.LF;
+      D          : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog    : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Services   : constant Svc_Repo.Service_Repository := Svc_Repo.Bind (D);
+      Caddies    : constant Repository.Caddy.Caddy_Repository :=
+        Repository.Caddy.Bind (D);
+      Node_A     : constant Node_Id_Type := Seed_Node (D, "node-a");
+      Node_B     : constant Node_Id_Type := Seed_Node (D, "node-b");
+      Chan       : Podmander.Control_Channel.Channel;
+
+      procedure Seed_Deployed_Ingress
+        (Name, Host_Port : String; Node : Node_Id_Type)
+      is
+         Result    : constant Stack_Submission.Submission_Result :=
+           Stack_Submission.Submit
+             (D,
+              "[service."
+              & Name
+              & "]"
+              & LF
+              & "image = ""nginx:latest"""
+              & LF
+              & "ports = { http = { host = "
+              & Host_Port
+              & ", container = 80 } }"
+              & LF
+              & "[service."
+              & Name
+              & ".ingress]"
+              & LF
+              & "host = """
+              & Name
+              & ".example.com"""
+              & LF
+              & "port = ""http"""
+              & LF);
+         Placement : Service_Catalog_Entry;
+         Component : Caddy.Caddy_Component;
+      begin
+         Assert
+           (Result.Ok, Name & " submission: " & To_String (Result.Message));
+         Placement :=
+           Catalog.Get_By_Service_Id (Services.Get_By_Name (Name).Id);
+         Assert (Catalog.Assign_Node (Placement.Id, Node), "Assign " & Name);
+         Assert
+           (Catalog.Update_On_Success (Placement.Id, Placement.Target_Version),
+            "Record successful deployment of " & Name);
+         Component := Caddies.Ensure_Component (Node);
+         Assert
+           (not Component.Desired_Version.Present
+            and then not Caddies.Latest_Version (Node).Present,
+            "Fixture must start without Caddy Versions for " & Name);
+      end Seed_Deployed_Ingress;
+
+      function Tick_With_Captured_Log return Unbounded_String is
+         Prior_Output  : constant IO.File_Type := IO.Current_Output;
+         Prior_Level   : constant Logging.Log_Level := Logging.Get_Level;
+         Prior_Enabled : constant Boolean := Logging.Output_Enabled;
+         Sink          : IO.File_Type;
+         Captured      : Unbounded_String;
+
+         procedure Restore_Logging is
+         begin
+            Logging.Set_Output_Enabled (Prior_Enabled);
+            Logging.Set_Level (Prior_Level);
+            IO.Set_Output (Prior_Output);
+         end Restore_Logging;
+      begin
+         IO.Create (Sink);
+         IO.Set_Output (Sink);
+         Logging.Set_Level (Logging.Warning);
+         Logging.Set_Output_Enabled (True);
+         Supervisor.Tick (D, Chan);
+         Restore_Logging;
+
+         IO.Reset (Sink, IO.In_File);
+         while not IO.End_Of_File (Sink) loop
+            Append (Captured, IO.Get_Line (Sink) & LF);
+         end loop;
+         IO.Close (Sink);
+         return Captured;
+      exception
+         when others =>
+            Restore_Logging;
+            if IO.Is_Open (Sink) then
+               IO.Close (Sink);
+            end if;
+            raise;
+      end Tick_With_Captured_Log;
+   begin
+      Seed_Deployed_Ingress ("web", "8080", Node_A);
+      Seed_Deployed_Ingress ("api", "8081", Node_B);
+      DB.Execute
+        (D,
+         "CREATE TEMP TRIGGER reject_node_a_desired "
+         & "BEFORE UPDATE OF desired_version ON caddy_components "
+         & "WHEN NEW.node_id = "
+         & Node_A'Image
+         & " AND NEW.desired_version IS NOT NULL "
+         & "BEGIN SELECT RAISE(ABORT, '"
+         & Diagnostic
+         & "'); END;");
+
+      declare
+         Captured : constant Unbounded_String := Tick_With_Captured_Log;
+      begin
+         Assert
+           (Index (Captured, "CONSTRAINT") /= 0
+            and then Count (Captured, [LF]) = 1,
+            "Tick must log only the injected SQLite constraint error: "
+            & To_String (Captured));
+      end;
+      Assert
+        (not Caddies.Load_Component (Node_A).Desired_Version.Present,
+         "Node A must not get a desired pointer after the rejected write");
+      Assert
+        (not Caddies.Latest_Version (Node_A).Present,
+         "Node A's Version 1 must roll back with the rejected pointer write");
+      Assert
+        (Caddies.Load_Component (Node_B).Desired_Version = First
+         and then Caddies.Latest_Version (Node_B) = First,
+         "Node B must still persist its desired Version 1");
+
+      DB.Execute (D, "DROP TRIGGER reject_node_a_desired");
+      Supervisor.Tick (D, Chan);
+      Assert
+        (Caddies.Load_Component (Node_A).Desired_Version = First
+         and then Caddies.Latest_Version (Node_A) = First,
+         "Node A must persist desired Version 1 once SQLite accepts the write");
+   end Test_Tick_Rolls_Back_Caddy_When_Desired_Write_Fails;
+
    -----------------------------------------------
    --  Test 6: Tick on empty catalog is a no-op and does not crash
    -----------------------------------------------
@@ -650,6 +1068,18 @@ package body Podmander.Controller.Supervisor_Tests is
         (T,
          Test_Tick_Adds_Caddy_When_Assigned_Service_Gains_Ingress'Access,
          "Tick initializes Caddy independently when a Service gains Ingress");
+      Register_Routine
+        (T,
+         Test_Tick_Persists_First_Desired_Caddy_Version'Access,
+         "Tick persists the first desired Caddy Version without an Agent");
+      Register_Routine
+        (T,
+         Test_Tick_Versions_Caddy_From_Current_Ingress_Per_Node'Access,
+         "Tick versions Caddy independently from each Node's current Ingress");
+      Register_Routine
+        (T,
+         Test_Tick_Rolls_Back_Caddy_When_Desired_Write_Fails'Access,
+         "Tick rolls back the Caddy Version when saving desired fails");
       Register_Routine
         (T,
          Test_Tick_Empty_Catalog_Is_Noop'Access,
