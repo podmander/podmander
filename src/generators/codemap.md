@@ -2,9 +2,8 @@
 
 ## Responsibility
 
-Derived artifact generation. Production code here turns Podmander's Abstract
-Service Definition representation into Podman Quadlet output, currently a
-`.container` unit string or file.
+Derived artifact generation. Render Abstract Service Definitions into Podman
+Quadlets and resolved Ingress routes into Caddyfiles.
 
 ## Design
 
@@ -18,6 +17,9 @@ Service Definition representation into Podman Quadlet output, currently a
 - Rendering builds an unbounded string section by section. Required values become
   `[Container]` fields; optional values are omitted or defaulted rather than
   represented as empty Quadlet directives.
+- `Podmander.Generators.Caddy` renders one Node's Ingress routes from normalized
+  hostnames and published host ports. Whole Caddyfiles sort sites by hostname
+  and use canonical bytes, including when there are no routes.
 
 ## Flow
 

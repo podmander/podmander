@@ -186,10 +186,15 @@ route is removed. Initialization does not create a Configuration Version.
 The Supervisor reconciles each Node independently whenever its eligible route
 set changes: a current Service Version deploys, is removed, or is lost. Until
 an Ingress-bearing Version deploys successfully, that Service contributes no
-route.
+route. An assigned Catalog Entry's `current_version` is the record of its
+last successful deployment even when the entry itself is `Pending`,
+`In_Progress`, or `Failed`. Losing contact with the Agent does not remove that
+Version or its routes.
 
-Eligible routes are sorted by normalized hostname in lexical order. Output uses
-LF line endings, no global block, and concatenates site blocks exactly as:
+The renderer accepts one Node's routes as normalized hostname and published host
+port pairs. It sorts them by hostname in lexical order, independent of input
+order. Output uses LF line endings, no global block, no blank lines between
+sites, and a final LF. Each site block is:
 
 ```caddyfile
 example.com {
@@ -206,6 +211,13 @@ http:// {
 ```
 
 This valid, no-route Caddyfile prevents removed routes from remaining active.
+
+Compare the rendered bytes with the Component's latest Configuration Version,
+not with the last confirmed active Version. If there is no latest Version or
+the bytes differ, append a Version and set it as desired in the same Controller
+transaction. The new Version's predecessor is the last confirmed active
+Version, if any. Reconciliation does not change the confirmed active reference
+or create an Apply Attempt.
 
 ## Reconciliation and delivery
 
