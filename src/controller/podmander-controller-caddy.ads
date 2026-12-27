@@ -13,7 +13,8 @@ package Podmander.Controller.Caddy is
    type Version_Number is new Positive;
 
    package Configuration_Version_Options is new Optional (Version_Number);
-   type Configuration_Version_Option is new Configuration_Version_Options.Option;
+   type Configuration_Version_Option is
+     new Configuration_Version_Options.Option;
 
    type Caddy_Component is record
       Node_Id              : Podmander.Types.Node_Id_Type;
@@ -40,8 +41,14 @@ package Podmander.Controller.Caddy is
      (Prepared, Sent, Applied, Failed, Unknown, Rollback_Failed);
    subtype Attempt_Outcome is Attempt_State range Applied .. Rollback_Failed;
    type Failure_Stage is
-     (Hash_Mismatch, Stale_Predecessor, Validation, Replacement, Reload,
-      Health_Check, Rollback, Delivery);
+     (Hash_Mismatch,
+      Stale_Predecessor,
+      Validation,
+      Replacement,
+      Reload,
+      Health_Check,
+      Rollback,
+      Delivery);
 
    package Hash_Options is new Optional (Content_Hash);
    type Hash_Option is new Hash_Options.Option;
@@ -52,8 +59,8 @@ package Podmander.Controller.Caddy is
    package Failure_Stage_Options is new Optional (Failure_Stage);
    type Failure_Stage_Option is new Failure_Stage_Options.Option;
 
-   package Diagnostic_Options is new Optional
-     (Ada.Strings.Unbounded.Unbounded_String);
+   package Diagnostic_Options is new
+     Optional (Ada.Strings.Unbounded.Unbounded_String);
    type Diagnostic_Option is new Diagnostic_Options.Option;
 
    type Caddy_Apply_Attempt is record

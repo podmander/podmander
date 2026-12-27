@@ -14,14 +14,12 @@ package Podmander.Controller.Repository.Caddy is
    --  The connection must outlive the repository.
 
    function Ensure_Component
-     (Self    : Caddy_Repository;
-      Node_Id : Podmander.Types.Node_Id_Type)
+     (Self : Caddy_Repository; Node_Id : Podmander.Types.Node_Id_Type)
       return Podmander.Controller.Caddy.Caddy_Component;
    --  Initialize the component for an existing Node, or return it unchanged.
 
    function Load_Component
-     (Self    : Caddy_Repository;
-      Node_Id : Podmander.Types.Node_Id_Type)
+     (Self : Caddy_Repository; Node_Id : Podmander.Types.Node_Id_Type)
       return Podmander.Controller.Caddy.Caddy_Component;
    --  Raise Database_Error with Not_Found when the component does not exist.
 
@@ -30,8 +28,9 @@ package Podmander.Controller.Repository.Caddy is
       Node_Id          : Podmander.Types.Node_Id_Type;
       Content          : String;
       Hash             : Podmander.Controller.Caddy.Content_Hash;
-      Previous_Version : Podmander.Controller.Caddy.Configuration_Version_Option :=
-        (Present => False)) return Podmander.Controller.Caddy.Version_Number;
+      Previous_Version :
+        Podmander.Controller.Caddy.Configuration_Version_Option :=
+          (Present => False)) return Podmander.Controller.Caddy.Version_Number;
    --  Append a reconcile Version without moving either Component reference.
 
    function Load_Version
@@ -65,13 +64,12 @@ package Podmander.Controller.Repository.Caddy is
      (Self                   : Caddy_Repository;
       Node_Id                : Podmander.Types.Node_Id_Type;
       Version                : Podmander.Controller.Caddy.Version_Number;
-      Expected_Previous_Hash : Podmander.Controller.Caddy.Hash_Option := (Present => False))
-      return Podmander.Controller.Caddy.Attempt_Id;
+      Expected_Previous_Hash : Podmander.Controller.Caddy.Hash_Option :=
+        (Present => False)) return Podmander.Controller.Caddy.Attempt_Id;
    --  Allocate a durable Attempt ID and record the Prepared state.
 
    function Load_Attempt
-     (Self : Caddy_Repository;
-      Id   : Podmander.Controller.Caddy.Attempt_Id)
+     (Self : Caddy_Repository; Id : Podmander.Controller.Caddy.Attempt_Id)
       return Podmander.Controller.Caddy.Caddy_Apply_Attempt;
    --  Raise Database_Error with Not_Found for an absent Attempt.
 
@@ -86,9 +84,12 @@ package Podmander.Controller.Repository.Caddy is
      (Self        : Caddy_Repository;
       Id          : Podmander.Controller.Caddy.Attempt_Id;
       Outcome     : Podmander.Controller.Caddy.Attempt_Outcome;
-      Active_Hash : Podmander.Controller.Caddy.Hash_Option := (Present => False);
-      Stage       : Podmander.Controller.Caddy.Failure_Stage_Option := (Present => False);
-      Diagnostic  : Podmander.Controller.Caddy.Diagnostic_Option := (Present => False));
+      Active_Hash : Podmander.Controller.Caddy.Hash_Option :=
+        (Present => False);
+      Stage       : Podmander.Controller.Caddy.Failure_Stage_Option :=
+        (Present => False);
+      Diagnostic  : Podmander.Controller.Caddy.Diagnostic_Option :=
+        (Present => False));
    --  Record the outcome and its evidence without changing the send facts.
 
 private

@@ -32,10 +32,9 @@ package body Podmander.Controller.Repository.Caddy is
    end Raise_Component_Not_Found;
 
    procedure Bind_Version
-     (QH : in out Query_Handle;
-      Index : Positive;
-      Version : Configuration_Version_Option)
-   is
+     (QH      : in out Query_Handle;
+      Index   : Positive;
+      Version : Configuration_Version_Option) is
    begin
       if Version.Present then
          Bind_Int (QH => QH, Index => Index, Value => Integer (Version.Value));
@@ -53,13 +52,13 @@ package body Podmander.Controller.Repository.Caddy is
       end if;
 
       return
-        (Present => True,
-         Value   => Version_Number (Column_Int (QH, Index)));
+        (Present => True, Value => Version_Number (Column_Int (QH, Index)));
    end Read_Version;
 
    procedure Finish_Component_Update
-     (Self : Caddy_Repository; QH : in out Query_Handle; Node_Id : Node_Id_Type)
-   is
+     (Self    : Caddy_Repository;
+      QH      : in out Query_Handle;
+      Node_Id : Node_Id_Type) is
    begin
       Bind_Int (QH => QH, Index => 2, Value => Integer (Node_Id));
       while Step (QH) loop
@@ -71,8 +70,7 @@ package body Podmander.Controller.Repository.Caddy is
    end Finish_Component_Update;
 
    function Ensure_Component
-     (Self    : Caddy_Repository;
-      Node_Id : Node_Id_Type) return Caddy_Component
+     (Self : Caddy_Repository; Node_Id : Node_Id_Type) return Caddy_Component
    is
       QH : Query_Handle :=
         Prepare
@@ -89,8 +87,7 @@ package body Podmander.Controller.Repository.Caddy is
    end Ensure_Component;
 
    function Load_Component
-     (Self    : Caddy_Repository;
-      Node_Id : Node_Id_Type) return Caddy_Component
+     (Self : Caddy_Repository; Node_Id : Node_Id_Type) return Caddy_Component
    is
       QH : Query_Handle :=
         Prepare
@@ -105,7 +102,8 @@ package body Podmander.Controller.Repository.Caddy is
 
       return
         (Node_Id              => Node_Id,
-         Availability         => Component_Availability'Val (Column_Int (QH, 0)),
+         Availability         =>
+           Component_Availability'Val (Column_Int (QH, 0)),
          Safety               => Delivery_Safety'Val (Column_Int (QH, 1)),
          Desired_Version      => Read_Version (QH, 2),
          Known_Active_Version => Read_Version (QH, 3));
@@ -119,7 +117,7 @@ package body Podmander.Controller.Repository.Caddy is
       Previous_Version : Configuration_Version_Option := (Present => False))
       return Version_Number
    is
-      QH : Query_Handle :=
+      QH     : Query_Handle :=
         Prepare
           (Self,
            "INSERT INTO caddy_configuration_versions (node_id, number, content, hash, source, previous_version) "
@@ -131,7 +129,8 @@ package body Podmander.Controller.Repository.Caddy is
       Bind_Int (QH => QH, Index => 1, Value => Integer (Node_Id));
       Bind_Text (QH => QH, Index => 2, Value => Content);
       Bind_Text (QH => QH, Index => 3, Value => Hash);
-      Bind_Int (QH => QH, Index => 4, Value => Configuration_Source'Pos (Reconcile));
+      Bind_Int
+        (QH => QH, Index => 4, Value => Configuration_Source'Pos (Reconcile));
       Bind_Version (QH => QH, Index => 5, Version => Previous_Version);
 
       if not Step (QH) then
@@ -139,7 +138,9 @@ package body Podmander.Controller.Repository.Caddy is
            with
              Format_Error
                ((Kind    => Unknown,
-                 Message => To_Unbounded_String ("Caddy Version insert did not return a number"),
+                 Message =>
+                   To_Unbounded_String
+                     ("Caddy Version insert did not return a number"),
                  Code    => 0));
       end if;
       Number := Version_Number (Column_Int (QH, 0));
@@ -150,9 +151,8 @@ package body Podmander.Controller.Repository.Caddy is
    end Append_Version;
 
    function Load_Version
-     (Self    : Caddy_Repository;
-      Node_Id : Node_Id_Type;
-      Number  : Version_Number) return Configuration_Version
+     (Self : Caddy_Repository; Node_Id : Node_Id_Type; Number : Version_Number)
+      return Configuration_Version
    is
       QH : Query_Handle :=
         Prepare
@@ -169,7 +169,10 @@ package body Podmander.Controller.Repository.Caddy is
                ((Kind    => Not_Found,
                  Message =>
                    To_Unbounded_String
-                     ("Caddy Version" & Number'Image & " not found for Node" & Node_Id'Image),
+                     ("Caddy Version"
+                      & Number'Image
+                      & " not found for Node"
+                      & Node_Id'Image),
                  Code    => 0));
       end if;
 
@@ -188,9 +191,14 @@ package body Podmander.Controller.Repository.Caddy is
       Availability : Component_Availability)
    is
       QH : Query_Handle :=
-        Prepare (Self, "UPDATE caddy_components SET availability = ? WHERE node_id = ?");
+        Prepare
+          (Self,
+           "UPDATE caddy_components SET availability = ? WHERE node_id = ?");
    begin
-      Bind_Int (QH => QH, Index => 1, Value => Component_Availability'Pos (Availability));
+      Bind_Int
+        (QH    => QH,
+         Index => 1,
+         Value => Component_Availability'Pos (Availability));
       Finish_Component_Update (Self => Self, QH => QH, Node_Id => Node_Id);
    end Set_Availability;
 
@@ -200,7 +208,8 @@ package body Podmander.Controller.Repository.Caddy is
       Safety  : Delivery_Safety)
    is
       QH : Query_Handle :=
-        Prepare (Self, "UPDATE caddy_components SET safety = ? WHERE node_id = ?");
+        Prepare
+          (Self, "UPDATE caddy_components SET safety = ? WHERE node_id = ?");
    begin
       Bind_Int (QH => QH, Index => 1, Value => Delivery_Safety'Pos (Safety));
       Finish_Component_Update (Self => Self, QH => QH, Node_Id => Node_Id);
@@ -212,7 +221,9 @@ package body Podmander.Controller.Repository.Caddy is
       Version : Configuration_Version_Option)
    is
       QH : Query_Handle :=
-        Prepare (Self, "UPDATE caddy_components SET desired_version = ? WHERE node_id = ?");
+        Prepare
+          (Self,
+           "UPDATE caddy_components SET desired_version = ? WHERE node_id = ?");
    begin
       Bind_Version (QH => QH, Index => 1, Version => Version);
       Finish_Component_Update (Self => Self, QH => QH, Node_Id => Node_Id);
@@ -224,15 +235,16 @@ package body Podmander.Controller.Repository.Caddy is
       Version : Configuration_Version_Option)
    is
       QH : Query_Handle :=
-        Prepare (Self, "UPDATE caddy_components SET known_active_version = ? WHERE node_id = ?");
+        Prepare
+          (Self,
+           "UPDATE caddy_components SET known_active_version = ? WHERE node_id = ?");
    begin
       Bind_Version (QH => QH, Index => 1, Version => Version);
       Finish_Component_Update (Self => Self, QH => QH, Node_Id => Node_Id);
    end Set_Known_Active_Version;
 
    procedure Bind_Hash
-     (QH : in out Query_Handle; Index : Positive; Hash : Hash_Option)
-   is
+     (QH : in out Query_Handle; Index : Positive; Hash : Hash_Option) is
    begin
       if Hash.Present then
          Bind_Text (QH => QH, Index => Index, Value => Hash.Value);
@@ -241,12 +253,13 @@ package body Podmander.Controller.Repository.Caddy is
       end if;
    end Bind_Hash;
 
-   function Read_Hash (QH : Query_Handle; Index : Natural) return Hash_Option is
-     (if Column_Is_Null (QH, Index) then (Present => False)
-      else (Present => True, Value => Column_Text (QH, Index)));
+   function Read_Hash (QH : Query_Handle; Index : Natural) return Hash_Option
+   is (if Column_Is_Null (QH, Index)
+       then (Present => False)
+       else (Present => True, Value => Column_Text (QH, Index)));
 
-   function Midnight_UTC (Date : String) return Ada.Calendar.Time is
-     (Ada.Calendar.Formatting.Value (Date & " 00:00:00"));
+   function Midnight_UTC (Date : String) return Ada.Calendar.Time
+   is (Ada.Calendar.Formatting.Value (Date & " 00:00:00"));
 
    function Encode_Time (Stamp : Ada.Calendar.Time) return String is
       Image : constant String := Ada.Calendar.Formatting.Image (Stamp);
@@ -256,7 +269,8 @@ package body Podmander.Controller.Repository.Caddy is
       return Date & Duration'Image (Stamp - Midnight_UTC (Date));
    end Encode_Time;
 
-   function Read_Time (QH : Query_Handle; Index : Natural) return Time_Option is
+   function Read_Time (QH : Query_Handle; Index : Natural) return Time_Option
+   is
    begin
       if Column_Is_Null (QH, Index) then
          return (Present => False);
@@ -267,21 +281,27 @@ package body Podmander.Controller.Repository.Caddy is
       begin
          return
            (Present => True,
-            Value   => Midnight_UTC (Value (1 .. 10)) + Duration'Value (Value (11 .. Value'Last)));
+            Value   =>
+              Midnight_UTC (Value (1 .. 10))
+              + Duration'Value (Value (11 .. Value'Last)));
       end;
    end Read_Time;
 
    function Read_Stage
      (QH : Query_Handle; Index : Natural) return Failure_Stage_Option
-   is
-     (if Column_Is_Null (QH, Index) then (Present => False)
-      else (Present => True, Value => Failure_Stage'Val (Column_Int (QH, Index))));
+   is (if Column_Is_Null (QH, Index)
+       then (Present => False)
+       else
+         (Present => True,
+          Value   => Failure_Stage'Val (Column_Int (QH, Index))));
 
    function Read_Diagnostic
      (QH : Query_Handle; Index : Natural) return Diagnostic_Option
-   is
-      (if Column_Is_Null (QH, Index) then (Present => False)
-       else (Present => True, Value => To_Unbounded_String (Column_Bytes (QH, Index))));
+   is (if Column_Is_Null (QH, Index)
+       then (Present => False)
+       else
+         (Present => True,
+          Value   => To_Unbounded_String (Column_Bytes (QH, Index))));
 
    procedure Raise_Attempt_Not_Found (Id : Attempt_Id) is
    begin
@@ -289,13 +309,14 @@ package body Podmander.Controller.Repository.Caddy is
         with
           Format_Error
             ((Kind    => Not_Found,
-              Message => To_Unbounded_String ("Caddy Apply Attempt not found:" & Id'Image),
+              Message =>
+                To_Unbounded_String
+                  ("Caddy Apply Attempt not found:" & Id'Image),
               Code    => 0));
    end Raise_Attempt_Not_Found;
 
    procedure Finish_Attempt_Update
-     (Self : Caddy_Repository; QH : in out Query_Handle; Id : Attempt_Id)
-   is
+     (Self : Caddy_Repository; QH : in out Query_Handle; Id : Attempt_Id) is
    begin
       Bind_Int (QH => QH, Index => 1, Value => Integer (Id));
       while Step (QH) loop
@@ -328,7 +349,9 @@ package body Podmander.Controller.Repository.Caddy is
            with
              Format_Error
                ((Kind    => Unknown,
-                 Message => To_Unbounded_String ("Caddy Apply Attempt insert did not return an ID"),
+                 Message =>
+                   To_Unbounded_String
+                     ("Caddy Apply Attempt insert did not return an ID"),
                  Code    => 0));
       end if;
       Id := Attempt_Id (Column_Int (QH, 0));
@@ -400,12 +423,14 @@ package body Podmander.Controller.Repository.Caddy is
       Bind_Int (QH => QH, Index => 2, Value => Attempt_State'Pos (Outcome));
       Bind_Hash (QH => QH, Index => 3, Hash => Active_Hash);
       if Stage.Present then
-         Bind_Int (QH => QH, Index => 4, Value => Failure_Stage'Pos (Stage.Value));
+         Bind_Int
+           (QH => QH, Index => 4, Value => Failure_Stage'Pos (Stage.Value));
       else
          Bind_Null (QH, 4);
       end if;
       if Diagnostic.Present then
-         Bind_Text (QH => QH, Index => 5, Value => To_String (Diagnostic.Value));
+         Bind_Text
+           (QH => QH, Index => 5, Value => To_String (Diagnostic.Value));
       else
          Bind_Null (QH, 5);
       end if;
