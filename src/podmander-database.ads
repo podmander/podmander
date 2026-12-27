@@ -104,6 +104,12 @@ package Podmander.Database is
    -- Execute a one-shot SQL statement (DDL, PRAGMA, etc.).
    -- Raises Database_Error on failure.
 
+   procedure Begin_Transaction (DB : in out DB_Handle);
+   procedure Commit_Transaction (DB : in out DB_Handle);
+   procedure Rollback_Transaction (DB : in out DB_Handle);
+   --  The caller owns the transaction on this connection.
+   --  Each operation raises Database_Error on failure.
+
    function Get_Setting (DB : in out DB_Handle; Key : String) return String;
    -- Return the value for Key from controller_settings.
    -- Raises Database_Error with Not_Found if the key does not exist.

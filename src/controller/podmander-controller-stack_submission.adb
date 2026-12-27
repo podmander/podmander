@@ -150,7 +150,7 @@ package body Podmander.Controller.Stack_Submission is
       begin
          if In_Transaction then
             Rollback_In_Progress := True;
-            Execute (DB, "ROLLBACK");
+            Rollback_Transaction (DB);
             In_Transaction := False;
             Rollback_In_Progress := False;
          end if;
@@ -162,7 +162,7 @@ package body Podmander.Controller.Stack_Submission is
       end if;
 
       begin
-         Execute (DB, "BEGIN");
+         Begin_Transaction (DB);
          In_Transaction := True;
 
          declare
@@ -236,7 +236,7 @@ package body Podmander.Controller.Stack_Submission is
             end;
          end;
 
-         Execute (DB, "COMMIT");
+         Commit_Transaction (DB);
          In_Transaction := False;
 
          return

@@ -39,8 +39,9 @@ the transaction.
 
 ### Neutral
 
-- `Podmander.Database` still handles connection lifecycle and migrations.
-  `BEGIN`, `COMMIT`, and `ROLLBACK` are not repository operations.
+- `Podmander.Database` handles connection lifecycle, migrations, and the
+  transaction operations used by callers. Repositories do not start, commit,
+  or roll back transactions.
 
 ## Alternatives Considered
 

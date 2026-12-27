@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their stored format (#213)
 - Caddy and Quadlet share a Generator interface without changing their
   rendered output (#215)
+- Controller transaction boundaries use named database operations without
+  changing commit or rollback behavior (#215)
 
 ### Fixed
 

@@ -291,6 +291,21 @@ package body Podmander.Database is
                (Classify_Error (Ada.Exceptions.Exception_Message (E)));
    end Execute;
 
+   procedure Begin_Transaction (DB : in out DB_Handle) is
+   begin
+      Execute (DB, "BEGIN");
+   end Begin_Transaction;
+
+   procedure Commit_Transaction (DB : in out DB_Handle) is
+   begin
+      Execute (DB, "COMMIT");
+   end Commit_Transaction;
+
+   procedure Rollback_Transaction (DB : in out DB_Handle) is
+   begin
+      Execute (DB, "ROLLBACK");
+   end Rollback_Transaction;
+
    ---------------
    -- Settings API
    ---------------

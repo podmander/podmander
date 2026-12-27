@@ -71,16 +71,16 @@ package body Podmander.Controller.Caddy.Reconciliation is
    begin
       Components.Ensure_Ingress_Components;
       for Node_Id of Components.Component_Nodes loop
-         Execute (DB, "BEGIN");
+         Begin_Transaction (DB);
          begin
             Reconcile_Node
               (Components => Components,
                Catalog    => Catalog,
                Node_Id    => Node_Id);
-            Execute (DB, "COMMIT");
+            Commit_Transaction (DB);
          exception
             when E : Database_Error | Catalog_Repo.Invalid_Ingress_Route =>
-               Execute (DB, "ROLLBACK");
+               Rollback_Transaction (DB);
                Podmander.Logging.Error
                  ("caddy-reconciliation",
                   "Node"
@@ -88,7 +88,7 @@ package body Podmander.Controller.Caddy.Reconciliation is
                   & ": "
                   & Ada.Exceptions.Exception_Message (E));
             when others =>
-               Execute (DB, "ROLLBACK");
+               Rollback_Transaction (DB);
                raise;
          end;
       end loop;
