@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   absent diagnostics distinct from recorded empty diagnostics (#211)
 - Caddy Apply Attempts use shared timestamp conversion without changing
   their stored format (#213)
+- Caddy and Quadlet share a Generator interface without changing their
+  rendered output (#215)
 
 ### Fixed
 

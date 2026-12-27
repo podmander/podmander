@@ -69,10 +69,10 @@ package body Podmander.Generators.Caddy_Tests is
         & ASCII.LF;
    begin
       Assert
-        (Render ([Web, Api, Shop]) = Expected,
+        (Caddy.Render (Route_Array'([Web, Api, Shop])) = Expected,
          "Routes in web, api, shop order must render the canonical Caddyfile");
       Assert
-        (Render ([Shop, Web, Api]) = Expected,
+        (Caddy.Render (Route_Array'([Shop, Web, Api])) = Expected,
          "Routes in shop, web, api order must render the canonical Caddyfile");
    end Test_Render_Routes_In_Hostname_Order;
 
@@ -83,7 +83,7 @@ package body Podmander.Generators.Caddy_Tests is
       Expected : constant String := "http:// {" & ASCII.LF & "}" & ASCII.LF;
    begin
       Assert
-        (Render ([]) = Expected,
+        (Caddy.Render (Route_Array'([])) = Expected,
          "Zero routes must render the canonical no-route Caddyfile");
    end Test_Render_No_Routes;
 

@@ -7,7 +7,9 @@ Quadlets and resolved Ingress routes into Caddyfiles.
 
 ## Design
 
-- `Podmander.Generators` is a pure namespace package for generator families.
+- `Podmander.Generators` defines the abstract tagged `Generator` type. Its
+  `Render` operation returns an artifact as text without writing or applying
+  it. Concrete generators are constructed with their own input snapshots.
 - `Podmander.Generators.Quadlet` is the concrete generator for Podman Quadlets.
   Its public API is deliberately small: `Render` for pure string generation and
   `Write_File` for filesystem output.
@@ -20,6 +22,8 @@ Quadlets and resolved Ingress routes into Caddyfiles.
 - `Podmander.Generators.Caddy` renders one Node's Ingress routes from normalized
   hostnames and published host ports. Whole Caddyfiles sort sites by hostname
   and use canonical bytes, including when there are no routes.
+- The package-level rendering functions are convenience wrappers. Quadlet's
+  file writer is outside the Generator interface.
 
 ## Flow
 

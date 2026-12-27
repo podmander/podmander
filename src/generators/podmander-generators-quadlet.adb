@@ -9,12 +9,17 @@ package body Podmander.Generators.Quadlet is
 
    use Ada.Strings.Unbounded;
 
+   function Bind (Service : Service_Definition) return Quadlet_Generator
+   is (Generator with Service => Service);
+
    ------------
    -- Render  --
    ------------
 
-   function Render (Service : Service_Definition) return String is
-      Buffer : Unbounded_String := Null_Unbounded_String;
+   overriding
+   function Render (Self : Quadlet_Generator) return String is
+      Service : Service_Definition renames Self.Service;
+      Buffer  : Unbounded_String := Null_Unbounded_String;
    begin
       -- [Unit] section (only if Description is non-empty)
       if Length (Service.Description) > 0 then
@@ -39,37 +44,25 @@ package body Podmander.Generators.Quadlet is
 
       -- Port mappings
       for I in 1 .. Service.Ports_Count loop
-         declare
-            Host_Port      : constant String :=
-              Positive'Image (Service.Ports (I).Host);
-            Container_Port : constant String :=
-              Positive'Image (Service.Ports (I).Container);
-         begin
-            -- Positive'Image includes a leading space; strip it
-            Append (Buffer, "PublishPort=");
-            Append (Buffer, Host_Port (2 .. Host_Port'Last));
-            Append (Buffer, ":");
-            Append (Buffer, Container_Port (2 .. Container_Port'Last));
-            Append (Buffer, ASCII.LF);
-         end;
+         Append (Buffer, "PublishPort=");
+         Append (Buffer, Port_Text (Service.Ports (I).Host));
+         Append (Buffer, ":");
+         Append (Buffer, Port_Text (Service.Ports (I).Container));
+         Append (Buffer, ASCII.LF);
       end loop;
 
       for I in 1 .. Service.Named_Ports_Count loop
          declare
-            Host_Port      : constant String :=
-              Positive'Image (Service.Named_Ports (I).Host);
-            Container_Port : constant String :=
-              Positive'Image (Service.Named_Ports (I).Container);
-            Loopback       : constant Boolean :=
+            Loopback : constant Boolean :=
               Service.Ingress.Port_Name = Service.Named_Ports (I).Name;
          begin
             Append (Buffer, "PublishPort=");
             if Loopback then
-               Append (Buffer, "127.0.0.1:");
+               Append (Buffer, IPV4_LOOPBACK & ":");
             end if;
-            Append (Buffer, Host_Port (2 .. Host_Port'Last));
+            Append (Buffer, Port_Text (Service.Named_Ports (I).Host));
             Append (Buffer, ":");
-            Append (Buffer, Container_Port (2 .. Container_Port'Last));
+            Append (Buffer, Port_Text (Service.Named_Ports (I).Container));
             Append (Buffer, ASCII.LF);
          end;
       end loop;
@@ -93,6 +86,9 @@ package body Podmander.Generators.Quadlet is
 
       return To_String (Buffer);
    end Render;
+
+   function Render (Service : Service_Definition) return String
+   is (Render (Bind (Service)));
 
    -----------------
    -- Write_File  --

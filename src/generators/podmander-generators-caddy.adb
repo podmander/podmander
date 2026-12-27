@@ -12,16 +12,22 @@ package body Podmander.Generators.Caddy is
    function Render
      (Host : String; Port : Podmander.Config.Port_Number) return String
    is
-      Port_Text : constant String := Podmander.Config.Port_Number'Image (Port);
    begin
       return Host & " {" & ASCII.LF
-        & "    reverse_proxy 127.0.0.1:"
-        & Port_Text (Port_Text'First + 1 .. Port_Text'Last)
+        & "    reverse_proxy " & IPV4_LOOPBACK & ":" & Port_Text (Port)
         & ASCII.LF
         & "}" & ASCII.LF;
    end Render;
 
-   function Render (Routes : Route_Array) return String is
+   function Bind (Routes : Route_Array) return Caddy_Generator is
+   begin
+      return (Generator with
+         Route_Count => Routes'Length,
+         Routes      => Routes);
+   end Bind;
+
+   overriding
+   function Render (Self : Caddy_Generator) return String is
       use Ada.Strings.Unbounded;
 
       function Host_Precedes (Left, Right : Route) return Boolean
@@ -34,10 +40,10 @@ package body Podmander.Generators.Caddy is
            Array_Type   => Route_Array,
            "<"          => Host_Precedes);
 
-      Sorted_Routes : Route_Array := Routes;
+      Sorted_Routes : Route_Array := Self.Routes;
       Content       : Unbounded_String;
    begin
-      if Routes'Length = 0 then
+      if Self.Route_Count = 0 then
          return "http:// {" & ASCII.LF & "}" & ASCII.LF;
       end if;
 
@@ -47,5 +53,8 @@ package body Podmander.Generators.Caddy is
       end loop;
       return To_String (Content);
    end Render;
+
+   function Render (Routes : Route_Array) return String is
+     (Render (Bind (Routes)));
 
 end Podmander.Generators.Caddy;
