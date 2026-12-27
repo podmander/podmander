@@ -6,41 +6,41 @@ operator rollback.
 
 ## Scope and invariants
 
-- Caddy is one Infrastructure Component on the persisted Ingress Node.
-- The Scheduler persists the Ingress Node while scheduling the first
-  Ingress-bearing Service Version in the same database transaction as that
-  Service's initial Catalog assignment. The lock survives empty route sets,
-  Agent loss, and Node deletion until a future explicit replacement workflow
-  changes it.
-- Caddy routes come only from Service Catalog Entries on that Node whose
+- Each Node that hosts Ingress-bearing Services has its own Caddy Component.
+  There is no fleet-wide Ingress Node selection or lock.
+- Ingress does not affect scheduling. First Available assigns only Service
+  Catalog Entries without a Node. Ordinary updates keep the existing Node,
+  even when it is unavailable (#227). Moving a Service requires removing and
+  deploying it anew; an update does not migrate it.
+- The operator makes each Ingress Node publicly reachable and points its
+  hostnames at it. Podmander does not enforce Node eligibility in the MVP.
+  Nodes serve distinct public hostnames; there is no shared TLS state.
+- Caddy routes come only from Service Catalog Entries on its own Node whose
   `current_version` deployed successfully. `target_version` never creates a
   route. A failed Service update leaves the current Version's route in place.
-- This MVP uses the existing single-node First Available placement. A future
-  multi-node scheduler must co-locate Ingress-bearing Services with the locked
-  Ingress Node or define an explicit cross-node migration contract; that work is
-  outside #207.
 - A Caddy apply failure does not roll back Service deployment or placement.
-- At most one Caddy Apply Attempt may be non-terminal (`Prepared` or `Sent`) at
-  a time.
+- At most one Caddy Apply Attempt may be non-terminal (`Prepared` or `Sent`)
+  across the fleet at a time. Versions, availability, and delivery safety are
+  tracked independently for each Component.
 
 ## Persistent model
 
 ### Caddy Component
 
-One row per persisted Ingress Node. It stores the Ingress Node identity, the
+One row per Node with a Caddy Component. It stores the Node identity, the
 latest desired Version, and the last confirmed active Version. Availability and
 delivery safety are separate states: availability is `Available` or
 `Unavailable`; delivery safety is `Ready` or `Frozen`.
 
-Availability becomes `Unavailable` when no registered Agent serves the locked
-Node. `Frozen` means an Attempt is `Unknown` or `Rollback_Failed`, or that a
-predecessor mismatch exposed unexpected active bytes. A returning Agent changes
-availability only; it never clears `Frozen`.
+Availability becomes `Unavailable` when no registered Agent serves the
+Component's Node. `Frozen` means an Attempt is `Unknown` or `Rollback_Failed`,
+or that a predecessor mismatch exposed unexpected active bytes. A returning
+Agent changes availability only; it never clears `Frozen`.
 
 Deleting a Node referenced by a Caddy Component tombstones the Node record. The
-Component retains its identity and becomes unavailable until a future explicit
-failover or operator workflow replaces the Ingress Node lock. Ordinary Agent
-registration cannot revive a tombstoned Node.
+Component retains its identity and history and becomes unavailable. Ordinary
+Agent registration cannot revive a tombstoned Node. Deleting one Node does not
+reassign Services or change other Components.
 
 ### Caddy Configuration Version
 
@@ -90,7 +90,7 @@ leaves `known_active_version` null, and keeps safety `Ready`.
 
 - Opening a fresh database or upgrading a populated schema-16 database makes
   the Caddy repository usable. Upgrading preserves existing Node and Service
-  Catalog data and does not elect an Ingress Node. Reopening does not reapply
+  Catalog data and does not create Caddy Components. Reopening does not reapply
   the migration or reset Caddy state.
 - The repository can initialise and load one Caddy Component for an existing
   Node. Initialising it again returns the existing Component without resetting
@@ -111,7 +111,7 @@ leaves `known_active_version` null, and keeps safety `Ready`.
   does not change the Attempt's identity, Configuration Version, or expected
   predecessor.
 - SQLite rejects a write that would leave more than one `Prepared` or `Sent`
-  Attempt, even across different Configuration Versions. Rejection leaves the
+  Attempt, even across different Components. Rejection leaves the
   existing Attempt intact. A terminal Attempt does not occupy that slot.
 
 The repository owns durable state, not the decisions about placement, Node
@@ -135,7 +135,7 @@ rules, but loading one does not load its history.
 
 | Domain noun | Identity and responsibility |
 | --- | --- |
-| Node | Existing Controller entity. Caddy references it; the repository does not create Nodes or elect the Ingress Node. |
+| Node | Existing Controller entity. Caddy references it; the repository does not create or select Nodes. |
 | Caddy Component | Identified by its Node ID. Holds availability, delivery safety, and independent desired and known-active Version references. |
 | Caddy Configuration Version | Identified by the Component's Node ID and a distinct positive Version number. Owns the immutable content, hash, source, and optional lineage. The same Version number on another Component identifies a different Version. |
 | Caddy Apply Attempt | Identified by a distinct, database-generated Attempt ID. Refers to one Configuration Version and holds its expected predecessor and mutable delivery facts. It records an outcome without changing the Version. |
@@ -172,10 +172,11 @@ facts must not implicitly rewrite the others.
 
 ## Route rendering
 
-The Supervisor reconciles whenever the eligible route set changes: a current
-Service Version deploys, is removed or lost, or moves onto or off the Ingress
-Node. Component initialization after the first Ingress-bearing Service is
-scheduled also reconciles the canonical no-route configuration.
+The Supervisor reconciles each Node independently whenever its eligible route
+set changes: a current Service Version deploys, is removed, or is lost. The
+first assigned Ingress-bearing Service on a Node initializes its Component if
+absent. Until an Ingress-bearing Version deploys successfully, that Service
+contributes no route. The Component remains when the last route is removed.
 
 Eligible routes are sorted by normalized hostname in lexical order. Output uses
 LF line endings, no global block, and concatenates site blocks exactly as:
@@ -198,16 +199,19 @@ This valid, no-route Caddyfile prevents removed routes from remaining active.
 
 ## Reconciliation and delivery
 
-1. Render the eligible route snapshot and create a new desired Version only if
-   its bytes differ from the latest Version.
-2. If the locked Node has no registered Agent, set availability to `Unavailable`;
-   retain the desired Version and create no Attempt.
-3. When that same Node registers, set availability to `Available` and deliver the
-   latest desired Version if safety is `Ready` and it has no Attempt. This is
-   first delivery, not a retry.
-4. If an Attempt is `Prepared` or `Sent`, persist later changed desired Versions
-   but do not create or send another Attempt until it reaches a terminal outcome.
-   Recovery resolves or first-sends the existing `Prepared` Attempt first.
+1. Render each affected Component's local route snapshot and create a new
+   desired Version only if its bytes differ from that Component's latest
+   Version or it has no Version yet.
+2. If a Component's Node has no registered Agent, set its availability to
+   `Unavailable`; retain its desired Version and create no Attempt for it.
+3. When that same Node registers, set availability to `Available`. A Component
+   is eligible for delivery when it is `Available` and `Ready`, its desired
+   Version has no Attempt, and the fleet-wide slot is free. This is first
+   delivery, not a retry.
+4. If any Attempt is `Prepared` or `Sent`, persist changed desired Versions on
+   any Component but do not create or send another Attempt until it reaches a
+   terminal outcome. Recovery resolves or first-sends the existing `Prepared`
+   Attempt first.
 5. Persist a `Prepared` Attempt before any ZeroMQ send. If the last confirmed
    active Version is available, carry its hash as `expected_previous_hash`. For
    the first apply, the predecessor is absent and the Agent requires no managed
@@ -224,7 +228,8 @@ This valid, no-route Caddyfile prevents removed routes from remaining active.
 8. An `Unknown` or `Rollback_Failed` Attempt sets safety to `Frozen`. A result
    with `Stale_Predecessor` also freezes delivery when its active hash differs
    from the last confirmed active hash. The controller may persist later desired
-   Versions but sends none until remediation resolves the component state.
+   Versions for that Component but sends none to it until remediation resolves
+   its state. This freeze does not prevent delivery to other Nodes.
 
 ## Protocol contract
 
@@ -263,7 +268,7 @@ Required fields:
 
 The controller accepts a Result only when Attempt ID, Configuration Version, and
 candidate hash match persisted data and the authenticated sending Agent resolves
-to the Attempt's locked Ingress Node. Duplicate terminal Results are no-ops. A
+to the Attempt's Component Node. Duplicate terminal Results are no-ops. A
 matching late Result may resolve only its `Unknown` Attempt and never replaces a
 newer Component active pointer.
 
@@ -309,5 +314,6 @@ For a command, the Agent:
 
 The following remain outside #207: external serving probes, heartbeat hash
 reporting, drift detection, automatic repair, operator rollback, retry policy
-beyond first delivery after Node return, multi-ingress operation, and automatic
-Ingress Node failover.
+beyond first delivery after Node return, ingress Node eligibility labels,
+cross-Node proxying, shared hostnames and certificates, and automatic Ingress
+failover.

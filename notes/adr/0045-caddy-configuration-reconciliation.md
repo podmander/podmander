@@ -5,9 +5,10 @@
 
 ## Context
 
-Ingress routes require one complete Caddy configuration for the Node selected to
-host ingress. ADR-0024 establishes node-scoped Infrastructure Versions, but it
-does not define Caddy reconciliation, safe application, or uncertain outcomes.
+Ingress routes require one complete Caddy configuration per Node hosting
+Ingress-bearing Services. ADR-0024 establishes node-scoped Infrastructure
+Versions, but it does not define Caddy reconciliation, safe application, or
+uncertain outcomes.
 
 Caddy changes are caused by Service deployment state but must not become Service
 Catalog deployments. A Caddy failure must not undo a successful Service
@@ -15,12 +16,13 @@ deployment, and a delayed command must not overwrite newer or unknown state.
 
 ## Decision
 
-We will model Caddy as a singleton Infrastructure Component on a persisted
-Ingress Node. The Scheduler persists that Node when it schedules the first
-Ingress-bearing Service Version. The lock survives zero routes and Node loss;
-automatic re-election is deferred.
+We will model Caddy as one Infrastructure Component per Node hosting
+Ingress-bearing Services. This supersedes the fleet-wide Ingress Node selected
+in #206. The Scheduler does not elect an Ingress Node or check ingress
+eligibility. Operators provide public reachability and point each hostname at
+the Node hosting its Service.
 
-The Component owns immutable Caddy Configuration Versions and mutable Caddy
+Each Component owns immutable Caddy Configuration Versions and mutable Caddy
 Apply Attempts. A Version contains only content, hash, number, source, and
 lineage. An Attempt contains delivery correlation and outcome. The Component
 separately records desired and last-confirmed-active Versions.
@@ -30,9 +32,10 @@ immutable Infrastructure Versions, and `reconcile` is a Caddy Version source in
 addition to its existing `deploy`, `rollback`, and `repair` examples. Heartbeat
 hash reporting and automatic repair remain deferred.
 
-The Supervisor derives deterministic Caddyfiles only from successfully deployed
-`current_version` entries on the Ingress Node. It serializes apply attempts and
-uses dedicated Caddy protocol messages over the existing ZeroMQ/CURVE transport.
+The Supervisor derives each deterministic Caddyfile only from successfully
+deployed `current_version` entries on that Component's Node. It serializes Apply
+Attempts across the fleet and uses dedicated Caddy protocol messages over the
+existing ZeroMQ/CURVE transport.
 The Agent validates, applies, and recovers configuration through a durable
 transaction. A failed Caddy apply does not roll back Service deployment.
 
@@ -54,14 +57,17 @@ specified in [the #207 implementation contract](../spec/207-caddy-configuration-
 
 - A failed or uncertain Caddy apply can leave a deployed Service without an
   active Ingress route until later remediation.
-- The singleton Ingress Node remains an intentional availability limit.
+- A Node outage interrupts the public hostnames assigned to that Node. The
+  MVP does not move those Services or repoint DNS.
+- Serialization across the fleet delays other deliveries while one Attempt is
+  in flight. Once terminal, a failure freezes at most its own Component.
 - The Agent must maintain durable apply state in addition to the Caddyfile.
 
 ### Neutral
 
 - External serving probes, heartbeat hash reporting, drift repair, operator
-  rollback, retries after failed attempts, and Ingress Node failover remain
-  outside this decision.
+  rollback, retries after failed attempts, Ingress failover, and shared
+  hostnames and certificate storage remain outside this decision.
 
 ## Alternatives Considered
 
@@ -79,7 +85,15 @@ specified in [the #207 implementation contract](../spec/207-caddy-configuration-
 - Why rejected: Deployment and ingress configuration are related but distinct
   lifecycles.
 
-### Retry every reconciliation or elect a replacement Ingress Node
+### Elect a single Ingress Node
+
+- Pros: Requires public reachability on only one Node.
+- Cons: Couples placement of unrelated Services and puts all public hostnames
+  behind one Node.
+- Why rejected: Distinct hostnames can terminate on the Nodes where their
+  Services already run, with no cross-Node proxying or shared certificates.
+
+### Retry every reconciliation or automatically fail over Ingress
 
 - Pros: May recover availability automatically.
 - Cons: Repeatedly mutates uncertain state or silently changes the ingress

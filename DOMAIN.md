@@ -344,13 +344,9 @@ they are not part of the current Caddy reconciliation lifecycle.
 
 ### Ingress Node
 
-The persisted Node selected while the first Ingress-bearing Service Version is
-scheduled. It hosts the singleton Caddy Infrastructure Component and later
-Ingress-bearing Services co-locate with it. The selection survives an empty
-route set, Agent loss, and Node deletion until an explicit future failover or
-operator workflow replaces it. When multi-node scheduling is introduced,
-Ingress-bearing Services must co-locate with this Node or use an explicit
-cross-node migration lifecycle.
+A Node that hosts a Caddy Infrastructure Component for its own
+Ingress-bearing Services. It serves the public hostnames for those Services
+and does not proxy to other Nodes.
 _Avoid_: Caddy Agent, proxy node
 
 ### Infra Version
