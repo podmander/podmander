@@ -3,6 +3,7 @@
 
 with Ada.Strings.Unbounded;
 with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Caddy;
 with Podmander.Controller.Repository.Service;
 with Podmander.Controller.Repository.Service_Catalog;
 with Podmander.Controller.Scheduler;
@@ -208,8 +209,11 @@ package body Podmander.Controller.Supervisor is
         Cat_Repo.Bind (DB);
       Agents  : constant Repository.Agent.Agent_Repository :=
         Repository.Agent.Bind (DB);
+      Caddy   : constant Repository.Caddy.Caddy_Repository :=
+        Repository.Caddy.Bind (DB);
    begin
       Schedule_Unscheduled (Agents, Catalog);
+      Caddy.Ensure_Ingress_Components;
       declare
          Services : constant Repository.Service.Service_Repository :=
            Repository.Service.Bind (DB);

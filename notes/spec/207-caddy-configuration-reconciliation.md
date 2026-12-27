@@ -172,11 +172,21 @@ facts must not implicitly rewrite the others.
 
 ## Route rendering
 
+### Component initialization (#213)
+
+After scheduling unassigned Catalog Entries, the Supervisor initializes a
+Caddy Component for any assigned Node with Ingress in a target or current
+Service Version. A Node does not need a registered Agent to get a Component.
+Entries without an assigned Node or without Ingress do not create Components.
+An existing Component is left unchanged, including when its last Ingress
+route is removed. Initialization does not create a Configuration Version.
+
+### Rendering (#215)
+
 The Supervisor reconciles each Node independently whenever its eligible route
-set changes: a current Service Version deploys, is removed, or is lost. The
-first assigned Ingress-bearing Service on a Node initializes its Component if
-absent. Until an Ingress-bearing Version deploys successfully, that Service
-contributes no route. The Component remains when the last route is removed.
+set changes: a current Service Version deploys, is removed, or is lost. Until
+an Ingress-bearing Version deploys successfully, that Service contributes no
+route.
 
 Eligible routes are sorted by normalized hostname in lexical order. Output uses
 LF line endings, no global block, and concatenates site blocks exactly as:

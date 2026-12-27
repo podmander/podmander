@@ -18,6 +18,10 @@ package Podmander.Controller.Repository.Caddy is
       return Podmander.Controller.Caddy.Caddy_Component;
    --  Initialize the component for an existing Node, or return it unchanged.
 
+   procedure Ensure_Ingress_Components (Self : Caddy_Repository);
+   --  Initialize missing Components for Nodes assigned a Service with Ingress
+   --  in its current or target Version.
+
    function Load_Component
      (Self : Caddy_Repository; Node_Id : Podmander.Types.Node_Id_Type)
       return Podmander.Controller.Caddy.Caddy_Component;

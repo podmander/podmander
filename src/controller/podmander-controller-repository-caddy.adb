@@ -86,6 +86,22 @@ package body Podmander.Controller.Repository.Caddy is
       return Self.Load_Component (Node_Id);
    end Ensure_Component;
 
+   procedure Ensure_Ingress_Components (Self : Caddy_Repository) is
+      QH : Query_Handle :=
+        Prepare
+          (Self,
+           "INSERT INTO caddy_components (node_id) "
+           & "SELECT DISTINCT c.node_id FROM service_catalog AS c "
+           & "JOIN service_versions AS v ON v.service_id = c.service_id "
+           & "AND v.version IN (c.current_version, c.target_version) "
+           & "WHERE c.node_id IS NOT NULL AND v.ingress_host <> '' "
+           & "ON CONFLICT (node_id) DO NOTHING");
+   begin
+      while Step (QH) loop
+         null;
+      end loop;
+   end Ensure_Ingress_Components;
+
    function Load_Component
      (Self : Caddy_Repository; Node_Id : Node_Id_Type) return Caddy_Component
    is

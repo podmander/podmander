@@ -1,10 +1,8 @@
 --  Copyright (C) 2026 Jochen Lillich
 --  SPDX-License-Identifier: Apache-2.0
 
---  The Supervisor performs one reconciliation pass over the Service Catalog
---  on each call to Tick: unscheduled entries are assigned a node via the
---  First_Available strategy, and Pending entries with a Registered agent are
---  deployed by sending a Deployment_Command through the Control Channel.
+--  The Supervisor reconciles Service Catalog placement and deployment and
+--  initializes Caddy Components for assigned Ingress Services.
 
 with Podmander.Control_Channel;
 with Podmander.Database;
@@ -14,9 +12,9 @@ package Podmander.Controller.Supervisor is
    procedure Tick
      (DB   : aliased in out Podmander.Database.DB_Handle;
       Chan : in out Podmander.Control_Channel.Channel);
-   --  One reconciliation pass over the Service Catalog: schedule unscheduled
-   --  entries (First_Available strategy), then deploy pending ones, sending a
-   --  Deployment_Command through Chan to the assigned node's registered agent.
+   --  Schedule unscheduled Catalog Entries (First_Available strategy), ensure
+   --  Caddy Components for Nodes assigned Ingress Services, then deploy pending
+   --  entries via Chan to their assigned Nodes' registered Agents.
 
    procedure Recover (DB : aliased in out Podmander.Database.DB_Handle);
    --  Startup convergence: reset catalog entries left In_Progress by a

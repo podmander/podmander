@@ -13,12 +13,15 @@ with Ada.Strings.Unbounded;
 with CZMQ.Certificates;
 with CZMQ.Messages;
 with CZMQ.Sockets;
+with Podmander.Controller.Caddy;
 with Podmander.Controller.Repository.Agent;
+with Podmander.Controller.Repository.Caddy;
 with Podmander.Control_Channel;
 with Podmander.Controller.Repository.Node;
 with Podmander.Controller.Repository.Service;
 with Podmander.Controller.Service;
 with Podmander.Controller.Repository.Service_Catalog;
+with Podmander.Controller.Stack_Submission;
 with Podmander.Controller.Supervisor;
 with Podmander.Database;
 with Podmander.Messages;
@@ -261,6 +264,249 @@ package body Podmander.Controller.Supervisor_Tests is
 
    end Test_Tick_No_Agent_Leaves_Pending;
 
+   procedure Test_Tick_Initializes_Caddy_Without_Registered_Agent
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use type Caddy.Component_Availability;
+      use type Caddy.Delivery_Safety;
+      use type DB.Error_Kind;
+
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog  : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Services : constant Svc_Repo.Service_Repository := Svc_Repo.Bind (D);
+      Caddies  : constant Repository.Caddy.Caddy_Repository :=
+        Repository.Caddy.Bind (D);
+      Node     : constant Node_Id_Type := Seed_Node (D, "node-1");
+      Chan     : Podmander.Control_Channel.Channel;
+      Result   : constant Stack_Submission.Submission_Result :=
+        Stack_Submission.Submit
+          (D,
+           "[service.web]"
+           & ASCII.LF
+           & "image = ""nginx:latest"""
+           & ASCII.LF
+           & "ports = { http = { host = 8080, container = 80 } }"
+           & ASCII.LF
+           & "[service.web.ingress]"
+           & ASCII.LF
+           & "host = ""example.com"""
+           & ASCII.LF
+           & "port = ""http"""
+           & ASCII.LF);
+   begin
+      Assert (Result.Ok, "Ingress fixture: " & To_String (Result.Message));
+      declare
+         Cat : constant Service_Catalog_Entry :=
+           Catalog.Get_By_Service_Id (Services.Get_By_Name ("web").Id);
+      begin
+         --  Record placement without registering an Agent on the Node.
+         Assert
+           (Catalog.Assign_Node (Cat.Id, Node),
+            "Fixture must assign the Ingress Service to the Node");
+         declare
+            Component : Caddy.Caddy_Component;
+            pragma Unreferenced (Component);
+         begin
+            Component := Caddies.Load_Component (Node);
+            Assert (False, "Fixture must have no Caddy Component before Tick");
+         exception
+            when E : DB.Database_Error =>
+               if DB.Parse_Error (E).Kind /= DB.Not_Found then
+                  raise;
+               end if;
+         end;
+
+         Supervisor.Tick (D, Chan);
+
+         declare
+            Updated : constant Service_Catalog_Entry :=
+              Catalog.Get_By_Id (Cat.Id);
+         begin
+            Assert
+              (Updated.Assigned_Node = (Present => True, Node_Id => Node),
+               "Tick must preserve the assigned Node");
+            Assert
+              (Updated.State = Pending
+               and then not Updated.Current_Version.Present
+               and then Updated.Target_Version = Cat.Target_Version,
+               "Tick must leave the target pending without a current Version");
+         end;
+      end;
+
+      declare
+         Component : Caddy.Caddy_Component;
+      begin
+         Component := Caddies.Load_Component (Node);
+         Assert (Component.Node_Id = Node, "Component must use the same Node");
+         Assert
+           (Component.Availability = Caddy.Unavailable
+            and then Component.Safety = Caddy.Ready,
+            "New Caddy Component must be Unavailable and Ready");
+         Assert
+           (not Component.Desired_Version.Present
+            and then not Component.Known_Active_Version.Present,
+            "New Caddy Component must have neither Version reference");
+      exception
+         when E : DB.Database_Error =>
+            if DB.Parse_Error (E).Kind /= DB.Not_Found then
+               raise;
+            end if;
+            Assert
+              (False,
+               "Tick must initialize Caddy for the assigned Ingress Service");
+      end;
+   end Test_Tick_Initializes_Caddy_Without_Registered_Agent;
+
+   procedure Test_Tick_Adds_Caddy_When_Assigned_Service_Gains_Ingress
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use type Caddy.Caddy_Component;
+      use type Caddy.Delivery_Safety;
+      use type DB.Error_Kind;
+
+      D        : aliased DB.DB_Handle := DB.Open (":memory:");
+      Catalog  : constant Cat_Repo.Service_Catalog_Repository :=
+        Cat_Repo.Bind (D);
+      Services : constant Svc_Repo.Service_Repository := Svc_Repo.Bind (D);
+      Caddies  : constant Repository.Caddy.Caddy_Repository :=
+        Repository.Caddy.Bind (D);
+      Node_A   : constant Node_Id_Type := Seed_Node (D, "node-a");
+      Node_B   : constant Node_Id_Type := Seed_Node (D, "node-b");
+      Node_C   : constant Node_Id_Type := Seed_Node (D, "node-c");
+      Chan     : Podmander.Control_Channel.Channel;
+      LF       : constant Character := ASCII.LF;
+
+      function Submit_Service
+        (Name, Host_Port : String; Host : String := "")
+         return Service_Catalog_Entry
+      is
+         Service_Config : constant String :=
+           "[service."
+           & Name
+           & "]"
+           & LF
+           & "image = ""nginx:latest"""
+           & LF
+           & "ports = { http = { host = "
+           & Host_Port
+           & ", container = 80 } }"
+           & LF;
+         Ingress_Config : constant String :=
+           (if Host = ""
+            then ""
+            else
+              "[service."
+              & Name
+              & ".ingress]"
+              & LF
+              & "host = """
+              & Host
+              & """"
+              & LF
+              & "port = ""http"""
+              & LF);
+         Result         : constant Stack_Submission.Submission_Result :=
+           Stack_Submission.Submit (D, Service_Config & Ingress_Config);
+      begin
+         Assert
+           (Result.Ok, Name & " submission: " & To_String (Result.Message));
+         return Catalog.Get_By_Service_Id (Services.Get_By_Name (Name).Id);
+      end Submit_Service;
+
+      function Submit_And_Assign
+        (Name, Host_Port : String; Node : Node_Id_Type; Host : String := "")
+         return Service_Catalog_Entry
+      is
+         Placement : constant Service_Catalog_Entry :=
+           Submit_Service (Name, Host_Port, Host);
+      begin
+         Assert (Catalog.Assign_Node (Placement.Id, Node), "Assign " & Name);
+         return Placement;
+      end Submit_And_Assign;
+
+      procedure Assert_No_Component (Node : Node_Id_Type; Message : String) is
+         Component : Caddy.Caddy_Component;
+         pragma Unreferenced (Component);
+      begin
+         Component := Caddies.Load_Component (Node);
+         Assert (False, Message);
+      exception
+         when E : DB.Database_Error =>
+            if DB.Parse_Error (E).Kind /= DB.Not_Found then
+               raise;
+            end if;
+      end Assert_No_Component;
+
+      Web       : constant Service_Catalog_Entry :=
+        Submit_And_Assign ("web", "8080", Node_A, "www.example.com");
+      Reports   : constant Service_Catalog_Entry :=
+        Submit_And_Assign ("reports", "8081", Node_B);
+      Metrics   : constant Service_Catalog_Entry :=
+        Submit_And_Assign ("metrics", "9100", Node_C);
+      Initial_A : constant Caddy.Caddy_Component :=
+        Caddies.Ensure_Component (Node_A);
+      pragma Unreferenced (Web, Metrics, Initial_A);
+   begin
+      Assert
+        (Catalog.Update_On_Success (Reports.Id, Reports.Target_Version),
+         "Record the existing non-Ingress deployment on Node B");
+      Caddies.Set_Safety (Node_A, Caddy.Frozen);
+
+      declare
+         Before_A : constant Caddy.Caddy_Component :=
+           Caddies.Load_Component (Node_A);
+         API      : constant Service_Catalog_Entry :=
+           Submit_And_Assign ("api", "8082", Node_A, "api.example.com");
+         Update_B : constant Service_Catalog_Entry :=
+           Submit_Service ("reports", "8081", "reports.example.com");
+         pragma Unreferenced (API);
+      begin
+         Assert (Before_A.Safety = Caddy.Frozen, "Node A starts Frozen");
+         Assert
+           (Update_B.Id = Reports.Id
+            and then Update_B.Target_Version > Reports.Target_Version,
+            "Ingress submission must update the existing deployment target");
+         Assert_No_Component
+           (Node_B,
+            "Node B must have no Caddy Component before reconciliation");
+
+         Supervisor.Tick (D, Chan);
+
+         Assert
+           (Catalog.Get_By_Id (Reports.Id).Assigned_Node
+            = (Present => True, Node_Id => Node_B),
+            "Adding Ingress must preserve the Service assignment to Node B");
+         Assert
+           (Caddies.Load_Component (Node_A) = Before_A,
+            "Adding another Ingress Service on Node A must preserve its Caddy state");
+         declare
+            Component : Caddy.Caddy_Component;
+         begin
+            Component := Caddies.Load_Component (Node_B);
+            Assert
+              (Component
+               = (Node_Id              => Node_B,
+                  Availability         => Caddy.Unavailable,
+                  Safety               => Caddy.Ready,
+                  Desired_Version      => (Present => False),
+                  Known_Active_Version => (Present => False)),
+               "Node B must get its own Caddy Component with default state");
+         exception
+            when E : DB.Database_Error =>
+               if DB.Parse_Error (E).Kind /= DB.Not_Found then
+                  raise;
+               end if;
+               Assert (False, "Tick must create a Caddy Component on Node B");
+         end;
+         Assert_No_Component
+           (Node_C,
+            "Node C has no Ingress and must not get a Caddy Component");
+      end;
+   end Test_Tick_Adds_Caddy_When_Assigned_Service_Gains_Ingress;
+
    -----------------------------------------------
    --  Test 6: Tick on empty catalog is a no-op and does not crash
    -----------------------------------------------
@@ -396,6 +642,14 @@ package body Podmander.Controller.Supervisor_Tests is
         (T,
          Test_Tick_No_Agent_Leaves_Pending'Access,
          "Tick leaves entry Pending when no registered agent serves its node");
+      Register_Routine
+        (T,
+         Test_Tick_Initializes_Caddy_Without_Registered_Agent'Access,
+         "Tick initializes Caddy for assigned Ingress without an Agent");
+      Register_Routine
+        (T,
+         Test_Tick_Adds_Caddy_When_Assigned_Service_Gains_Ingress'Access,
+         "Tick initializes Caddy independently when a Service gains Ingress");
       Register_Routine
         (T,
          Test_Tick_Empty_Catalog_Is_Noop'Access,
