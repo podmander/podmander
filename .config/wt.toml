@@ -15,4 +15,3 @@ codegraph = "mise run utils:codegraph:sync"
 
 [forge]
 platform = "forgejo"
-hostname = "code.monospacementor.com"
