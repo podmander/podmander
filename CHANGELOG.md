@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   successfully deployed Service Versions, even while the Agent is offline
   (#215)
 - Dedicated Caddy configuration Commands and Results have typed dispatch over
-  the shared JSON protocol, which checks ID ranges before narrowing (#212)
+  the shared JSON protocol, with checked ID ranges and codec-specific frame
+  and key rules (#212)
 
 ### Changed
 

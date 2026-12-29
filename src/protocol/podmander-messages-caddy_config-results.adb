@@ -137,7 +137,9 @@ package body Podmander.Messages.Caddy_Config.Results is
    procedure Dispatch_To
      (Self : Caddy_Config_Result; H : in out Message_Handler'Class) is
    begin
-      H.Handle_Caddy_Config_Result (Self);
+      if H in Result_Handler'Class then
+         Result_Handler'Class (H).Handle_Caddy_Config_Result (Self);
+      end if;
    end Dispatch_To;
 
    function Decode_Impl
@@ -161,5 +163,8 @@ package body Podmander.Messages.Caddy_Config.Results is
    end Decode_Impl;
 
 begin
-   Register (Caddy_Config_Result_Kind, Decode_Impl'Access);
+   Register
+     (Kind    => Caddy_Config_Result_Kind,
+      Decoder => Decode_Impl'Access,
+      Policy  => Config_Payload_Policy);
 end Podmander.Messages.Caddy_Config.Results;

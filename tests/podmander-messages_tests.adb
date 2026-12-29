@@ -11,6 +11,7 @@ with GNATCOLL.JSON;
 with Podmander.Messages;
 with Podmander.Messages.All_Kinds;
 pragma Unreferenced (Podmander.Messages.All_Kinds);
+with Podmander.Messages.Caddy_Config;
 with Podmander.Messages.Deployment_Commands;
 with Podmander.Messages.Deployment_Results;
 with Podmander.Messages.Heartbeats;
@@ -28,6 +29,11 @@ package body Podmander.Messages_Tests is
    use Ada.Strings.Unbounded;
    use AUnit.Assertions;
    use Podmander.Messages.Result_Codes;
+
+   subtype Caddy_Config_Command_Type is
+     Podmander.Messages.Caddy_Config.Caddy_Config_Command_Type;
+   subtype Caddy_Config_Result_Type is
+     Podmander.Messages.Caddy_Config.Caddy_Config_Result_Type;
 
    type Message_Test is new AUnit.Test_Cases.Test_Case with null record;
 
@@ -1240,7 +1246,11 @@ package body Podmander.Messages_Tests is
       type Callback_Counts is array (Callback) of Natural;
 
       package Recording is
-         type Handler is new Message_Handler with record
+         type Handler is
+           new Message_Handler
+           and Caddy_Config.Command_Handler
+           and Caddy_Config.Result_Handler
+         with record
             Calls : Callback_Counts := [others => 0];
          end record;
 

@@ -9,17 +9,25 @@ with Podmander.Messages.JSON_Utils;
 
 package body Podmander.Messages is
 
+   type Decoder_Registration is record
+      Decoder : Decoder_Access;
+      Policy  : Decode_Policy;
+   end record;
+
    package Decoder_Maps is new
      Ada.Containers.Indefinite_Hashed_Maps
        (Key_Type        => String,
-        Element_Type    => Decoder_Access,
+        Element_Type    => Decoder_Registration,
         Hash            => Ada.Strings.Hash,
         Equivalent_Keys => "=");
 
    Decoders    : Decoder_Maps.Map;
    Initialized : Boolean := False;
 
-   procedure Register (Kind : String; Decoder : Decoder_Access) is
+   procedure Register
+     (Kind    : String;
+      Decoder : Decoder_Access;
+      Policy  : Decode_Policy := (others => <>)) is
    begin
       if not Initialized then
          raise Program_Error
@@ -30,7 +38,7 @@ package body Podmander.Messages is
       if Decoders.Contains (Kind) then
          raise Already_Registered with "kind already registered: " & Kind;
       end if;
-      Decoders.Insert (Kind, Decoder);
+      Decoders.Insert (Kind, (Decoder => Decoder, Policy => Policy));
    end Register;
 
    function Integer_Field
@@ -59,12 +67,7 @@ package body Podmander.Messages is
       return Number;
    end Integer_Field;
 
-   function Is_Caddy_Config_Kind (Kind : String) return Boolean
-   is (Kind in Caddy_Config_Command_Kind | Caddy_Config_Result_Kind);
-
-   procedure Check_Top_Level_Keys
-     (Raw : String; Obj : GNATCOLL.JSON.JSON_Value)
-   is
+   procedure Check_Top_Level_Keys (Raw : String; Keys : Key_Policy) is
       use GNATCOLL.JSON;
 
       package Key_Sets is new
@@ -72,11 +75,6 @@ package body Podmander.Messages is
           (Element_Type        => String,
            Hash                => Ada.Strings.Hash,
            Equivalent_Elements => "=");
-
-      Kind_Value : constant JSON_Value := Obj.Get (JSON_Utils.Kind_Field);
-      Check_All  : constant Boolean :=
-        Kind_Value.Kind = JSON_String_Type
-        and then Is_Caddy_Config_Kind (Kind_Value.Get);
 
       Data       : GNATCOLL.Buffer.Reader := GNATCOLL.Buffer.Open_String (Raw);
       Parser     : JSON_Parser;
@@ -102,10 +100,9 @@ package body Podmander.Messages is
                            raise Decode_Error with "duplicate 'kind' field";
                         end if;
                         Seen_Kind := True;
-                     elsif Check_All then
+                     elsif Keys = Unique_Top_Level_Keys then
                         if Seen_Keys.Contains (Key) then
-                           raise Decode_Error
-                             with "duplicate top-level key in Caddy message";
+                           raise Decode_Error with "duplicate top-level key";
                         end if;
                         Seen_Keys.Insert (Key);
                      end if;
@@ -146,23 +143,30 @@ package body Podmander.Messages is
       end if;
 
       declare
-         Obj : constant GNATCOLL.JSON.JSON_Value := Result.Value;
+         Obj        : constant GNATCOLL.JSON.JSON_Value := Result.Value;
+         Kind_Value : constant GNATCOLL.JSON.JSON_Value :=
+           Obj.Get (JSON_Utils.Kind_Field);
+         Position   : constant Decoder_Maps.Cursor :=
+           (if Kind_Value.Kind = GNATCOLL.JSON.JSON_String_Type
+            then Decoders.Find (Kind_Value.Get)
+            else Decoder_Maps.No_Element);
+         Registered : constant Boolean := Decoder_Maps.Has_Element (Position);
+         Policy     : constant Decode_Policy :=
+           (if Registered
+            then Decoder_Maps.Element (Position).Policy
+            else (others => <>));
       begin
-         Check_Top_Level_Keys (Raw, Obj);
+         Check_Top_Level_Keys (Raw, Policy.Keys);
 
-         declare
-            Kind : constant String := JSON_Utils.Get_Kind (Obj);
-         begin
-            if Is_Caddy_Config_Kind (Kind) and then Msg.Size /= 0 then
-               raise Decode_Error
-                 with "Caddy messages require exactly one payload frame";
-            end if;
+         if not Registered then
+            raise Decode_Error
+              with "unknown message kind: " & JSON_Utils.Get_Kind (Obj);
+         elsif Policy.Frames = Single_Frame and then Msg.Size /= 0 then
+            raise Decode_Error
+              with "message requires exactly one payload frame";
+         end if;
 
-            if Decoders.Contains (Kind) then
-               return Decoders (Kind).all (Obj);
-            end if;
-            raise Decode_Error with "unknown message kind: " & Kind;
-         end;
+         return Decoder_Maps.Element (Position).Decoder.all (Obj);
       end;
    end Decode;
 

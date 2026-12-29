@@ -12,23 +12,24 @@ Service deployment, status, Stack Submission, and Caddy configuration.
 - `Podmander` is the root pure package; `Podmander.Types` holds shared identity
   and state records such as `Node_Id_Type`, `Agent_Info`, and `Agent_Maps`.
 - `Podmander.Messages` is the protocol spine. `Protocol_Message` is an
-  interface with `Encode` and `Dispatch_To`; `Message_Handler` is a visitor-like
-  interface with one `Handle_*` operation per abstract message category.
-- Concrete message packages derive from abstract anchors in the parent package.
-  Each concrete type owns JSON encoding, decoding, and dispatch, but no handling
-  policy.
-- Decoding is registry-based. Child packages register decoder functions by JSON
-  `kind` during elaboration; `Podmander.Messages.All_Kinds` forces elaboration
-  of all known message packages for consumers that call the generic decoder.
-- The registry checks top-level key occurrences before dispatch to reject an
-  ambiguous `kind`. Caddy messages also reject duplicate top-level properties
-  and require exactly one JSON payload frame.
+  interface with `Encode` and `Dispatch_To`. The base `Message_Handler` keeps
+  the legacy visitor operations; message families can define their own handler
+  interfaces.
+- Each concrete message type owns JSON encoding, decoding, and dispatch, but no
+  handling policy. `Podmander.Messages.All_Kinds` forces elaboration of the
+  child packages that register their decoders by JSON `kind`.
+- The registry rejects an ambiguous `kind` for every message. A decoder
+  registration can also require unique top-level properties and one JSON
+  payload frame. The registry applies those rules without knowing the message
+  family.
 - `Podmander.Messages` provides private integer-field decoding and range checks
   for its descendants. `JSON_Utils` provides the existing field adapters,
   timestamp formatting, and `Result_Code` conversion.
-- `Podmander.Messages.Caddy_Config` owns the shared wire values for the typed
-  `Commands` and `Results` children. Their separate handler operations stop at
-  dispatch; Agent apply and Controller confirmation do not belong in the codec.
+- `Podmander.Messages.Caddy_Config` owns the shared wire values and the
+  `Command_Handler` and `Result_Handler` interfaces. Its codecs opt into
+  single-frame, unique-key validation and dispatch only to a handler that
+  implements the matching interface. Agent apply and Controller confirmation
+  do not belong in the codec.
   See the [Caddy wire contract](../../notes/spec/207-caddy-configuration-reconciliation.md#protocol-contract).
 
 ## Flow

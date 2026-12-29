@@ -28,8 +28,6 @@ package Podmander.Messages is
    Status_Ack_Kind              : constant String := "status_ack";
    Stack_Submission_Kind        : constant String := "stack_submission";
    Stack_Submission_Result_Kind : constant String := "stack_submission_ack";
-   Caddy_Config_Command_Kind    : constant String := "caddy_config_command";
-   Caddy_Config_Result_Kind     : constant String := "caddy_config_result";
 
    -- Base interface for all protocol messages
    type Protocol_Message is interface;
@@ -42,8 +40,7 @@ package Podmander.Messages is
    is abstract;
 
    -- Route this message to the matching Handle_* method on a handler.
-   -- Each concrete message's override is a single-line routing call;
-   -- the message itself never contains handling logic.
+   -- The message itself never contains handling logic.
    procedure Dispatch_To
      (Self : Protocol_Message; H : in out Message_Handler'Class)
    is abstract;
@@ -69,13 +66,9 @@ package Podmander.Messages is
    with null record;
    type Stack_Submission_Result_Type is abstract new Protocol_Message
    with null record;
-   type Caddy_Config_Command_Type is abstract new Protocol_Message
-   with null record;
-   type Caddy_Config_Result_Type is abstract new Protocol_Message
-   with null record;
 
-   -- Handler contract for inbound messages. Each category has an abstract
-   -- anchor above and a dedicated primitive here.
+   -- Legacy handler operations. Message families can define their own
+   -- handler interfaces without extending this list.
    procedure Handle_Registration_Request
      (H : in out Message_Handler; M : Registration_Request_Type'Class)
    is abstract;
@@ -108,28 +101,28 @@ package Podmander.Messages is
      (H : in out Message_Handler; M : Stack_Submission_Result_Type'Class)
    is abstract;
 
-   --  Agent apply behavior is supplied separately from the shared protocol.
-   procedure Handle_Caddy_Config_Command
-     (H : in out Message_Handler; M : Caddy_Config_Command_Type'Class)
-   is null;
-
-   --  Controller confirmation is supplied separately from the shared protocol.
-   procedure Handle_Caddy_Config_Result
-     (H : in out Message_Handler; M : Caddy_Config_Result_Type'Class)
-   is null;
-
    -- Decoder registry: each concrete message type registers a decoder
    -- keyed by its kind string at child-package elaboration.
    type Decoder_Access is
      access function
        (Obj : GNATCOLL.JSON.JSON_Value) return Protocol_Message'Class;
 
-   procedure Register (Kind : String; Decoder : Decoder_Access);
+   type Frame_Policy is (Allow_Trailing_Frames, Single_Frame);
+   type Key_Policy is (Unique_Kind, Unique_Top_Level_Keys);
+
+   type Decode_Policy is record
+      Frames : Frame_Policy := Allow_Trailing_Frames;
+      Keys   : Key_Policy := Unique_Kind;
+   end record;
+
+   procedure Register
+     (Kind    : String;
+      Decoder : Decoder_Access;
+      Policy  : Decode_Policy := (others => <>));
 
    -- Decode a CZMQ message into the appropriate protocol message.
-   -- Parses the single ZMQ frame as a JSON object and routes by the
-   -- "kind" field. Raises Decode_Error if the JSON is malformed or
-   -- the kind is not registered.
+   -- Parses the first payload frame as a JSON object and routes by its
+   -- unique "kind" field, enforcing the registered decoder's policy.
    function Decode
      (Msg : in out CZMQ.Messages.Message) return Protocol_Message'Class;
 
