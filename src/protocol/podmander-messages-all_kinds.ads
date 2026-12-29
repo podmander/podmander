@@ -7,6 +7,12 @@
 --  should `with` this package; the individual children are still
 --  `with`able directly when a consumer only needs one kind.
 
+with Podmander.Messages.Caddy_Config.Commands;
+pragma Unreferenced (Podmander.Messages.Caddy_Config.Commands);
+
+with Podmander.Messages.Caddy_Config.Results;
+pragma Unreferenced (Podmander.Messages.Caddy_Config.Results);
+
 with Podmander.Messages.Deployment_Commands;
 pragma Unreferenced (Podmander.Messages.Deployment_Commands);
 

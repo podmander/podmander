@@ -5,6 +5,7 @@ with AUnit.Run;
 with AUnit.Reporter.Text;
 with AUnit.Test_Suites;
 with Podmander.Agent.Atomic_File_Tests;
+with Podmander.Agent.Connection_Tests;
 with Podmander.Agent.Host_Command_Tests;
 with Podmander.Agent.Host_Command.Result_Mapping_Tests;
 with Podmander.Agent.Podman_Tests;
@@ -50,6 +51,8 @@ procedure Test_Runner is
    begin
       AUnit.Test_Suites.Add_Test
         (Result, Podmander.Agent.Atomic_File_Tests.Suite);
+      AUnit.Test_Suites.Add_Test
+        (Result, Podmander.Agent.Connection_Tests.Suite);
       AUnit.Test_Suites.Add_Test
         (Result, Podmander.Agent.Host_Command_Tests.Suite);
       AUnit.Test_Suites.Add_Test

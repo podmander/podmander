@@ -80,11 +80,12 @@ command exists.
 | `Unknown` | `Failed` | Matching late result reports a trustworthy but unexpected active hash; persist the observed hash and keep safety `Frozen`. |
 | `Unknown` | `Rollback_Failed` | Keep safety `Frozen`. |
 
-Any result with an absent or unexpected active hash, including
+A `Failed` result with an absent or unexpected active hash, including
 `Stale_Predecessor`, sets safety `Frozen` rather than following the ordinary
 `Failed` transition. The exception is a first-install `Failed` result with no
 expected predecessor and no active hash: it confirms a known empty Caddy state,
-leaves `known_active_version` null, and keeps safety `Ready`.
+leaves `known_active_version` null, and keeps safety `Ready`. An Agent that
+cannot establish the active state must not report it as known empty.
 
 ### Persistence contract (#211)
 
@@ -266,43 +267,121 @@ still reconcile.
 ## Protocol contract
 
 `Caddy_Config_Command` and `Caddy_Config_Result` are controller-to-Agent and
-Agent-to-controller messages respectively. They use the existing ZeroMQ/CURVE
-transport and are distinct from Service deployment messages.
+Agent-to-controller messages respectively. Reuse the existing ZeroMQ/CURVE
+transport and JSON `kind` registry. Dispatch each type to its own handler
+operation, not to a shared configuration-update handler. #212 ends at typed
+dispatch; Agent apply (#216) and Controller delivery and confirmation (#217)
+remain separate.
+
+### Framing and values
+
+- Each Caddy message has exactly one UTF-8 JSON object payload frame after the
+  existing routing envelope. Reject extra payload frames for Caddy messages.
+  Legacy message framing is unchanged. #212 adds no Caddyfile size limit.
+- Property names and string literals are case-sensitive. Reject missing
+  required properties, wrong types, and `null` for any known property.
+  Omission is the only representation of absence; an empty string is not
+  absence. Ignore unknown properties in otherwise valid JSON.
+- Reject duplicate top-level `kind` keys before routing any message. Reject
+  all duplicate top-level keys in Caddy messages, including unknown keys and
+  names that become equal after JSON unescaping. Legacy handling of keys
+  other than `kind` is unchanged.
+- An ID is a JSON integer token in `1..2147483647`. Reject strings,
+  fraction or exponent notation, and numbers outside that range. A hash is
+  a JSON string of exactly 64 lowercase hexadecimal characters (`0-9a-f`),
+  representing SHA-256.
+
+A literal NUL is not valid in a JSON payload. To represent NUL in a JSON string,
+send `\u0000`. #212 keeps `czmq_ada`'s text-frame reader and GNATCOLL's JSON
+unescaper; it does not change how those libraries handle malformed input.
 
 ### Caddy_Config_Command
 
-Required fields:
+| Property | Wire value | Presence and meaning |
+| --- | --- | --- |
+| `kind` | String | Required: `caddy_config_command`. |
+| `attempt_id` | ID | Required: monotonic Apply Attempt ID. |
+| `configuration_version` | ID | Required: monotonic Caddy Configuration Version number for the Component. |
+| `content` | String | Required: exact UTF-8 Caddyfile bytes after JSON decoding. |
+| `candidate_hash` | Hash | Required: hash of `content` as supplied by the Controller. |
+| `expected_previous_hash` | Hash | Required on replacement: last confirmed active hash. Omit for a first apply. |
 
-- `kind`: `caddy_config_command`;
-- `attempt_id`: monotonic Apply Attempt ID;
-- `configuration_version`: monotonic Caddy Configuration Version number;
-- `content`: exact UTF-8 canonical Caddyfile bytes;
-- `candidate_hash`: SHA-256 lowercase-hex hash of `content`;
-- `expected_previous_hash`: the last confirmed active hash, or absent only for
-  the first apply.
+The Controller produces the Caddyfile as valid UTF-8. The codec preserves
+`content` without Unicode normalization, line-ending conversion, or Caddy
+syntax validation. The Agent checks the content hash after dispatch so it
+can return a correlated `hash_mismatch` Result. It also checks the predecessor
+against its local state; the codec cannot determine whether a Command is a
+first apply.
 
 ### Caddy_Config_Result
 
-Required fields:
+| Property | Wire value | Presence and meaning |
+| --- | --- | --- |
+| `kind` | String | Required: `caddy_config_result`. |
+| `attempt_id` | ID | Required: copy from Command. |
+| `configuration_version` | ID | Required: copy from Command. |
+| `candidate_hash` | Hash | Required: copy from Command. |
+| `outcome` | String | Required: `applied`, `failed`, or `rollback_failed`. |
+| `active_hash` | Hash | Conditional: observed active hash after the attempt. |
+| `failure_stage` | String | Conditional: `hash_mismatch`, `stale_predecessor`, `validation`, `replacement`, `activation`, `health_check`, or `rollback`. |
+| `diagnostic` | String | Optional on failure: up to 4096 UTF-8 bytes after JSON decoding. |
 
-- `kind`: `caddy_config_result`;
-- `attempt_id`, `configuration_version`, and `candidate_hash` copied from the
-  command;
-- `outcome`: `Applied`, `Failed`, or `Rollback_Failed`;
-- `active_hash`: the hash active after the attempt, absent when rollback failed
-  or a first-install failure leaves no active Caddy configuration;
-- `failure_stage`: absent on success, otherwise `Hash_Mismatch`,
-  `Stale_Predecessor`, `Validation`, `Replacement`, `Reload`, `Health_Check`,
-  or `Rollback`; `Delivery` is controller-only and never appears in an Agent
-  Result;
-- `diagnostic`: at most 4096 UTF-8 bytes of human-readable failure detail,
-  truncated only at a valid UTF-8 boundary and absent on success.
+| `outcome` | `active_hash` | `failure_stage` | `diagnostic` |
+| --- | --- | --- | --- |
+| `applied` | Required; equals `candidate_hash` | Omitted | Omitted |
+| `failed` | Optional | Required; any listed stage except `rollback` | Optional |
+| `rollback_failed` | Omitted | Required; exactly `rollback` | Optional |
 
-The controller accepts a Result only when Attempt ID, Configuration Version, and
-candidate hash match persisted data and the authenticated sending Agent resolves
-to the Attempt's Component Node. Duplicate terminal Results are no-ops. A
-matching late Result may resolve only its `Unknown` Attempt and never replaces a
-newer Component active pointer.
+`activation` covers both first start and later reload. The diagnostic can name
+the action that failed. Retain the existing stored stage value for `Reload`;
+no migration is needed. `Delivery` is Controller-only and has no wire value.
+
+For `failed`, an omitted `active_hash` means the Agent verified that no
+managed configuration is active. It does not mean the active state is unknown;
+#216 and #217 own the handling of an observation the Agent cannot establish.
+The codec checks the table, not the Attempt's state or expected predecessor.
+The Controller checks that the IDs and candidate hash match persisted data and
+that the authenticated sending Agent resolves to the Attempt's Component
+Node. Duplicate terminal Results are no-ops. A matching late Result may resolve
+only its `Unknown` Attempt and never replaces a newer Component active pointer.
+
+The Agent supplies valid UTF-8 diagnostic text and truncates it to the longest
+prefix of at most 4096 bytes that ends at a UTF-8 character boundary. It does
+this before saving the terminal receipt so replays carry the same diagnostic.
+The codec relies on the producers for valid UTF-8 and rejects over-limit
+diagnostics without truncating them. An omitted diagnostic and a present
+empty diagnostic are distinct on either failure outcome.
+
+### Rejection and verification
+
+The decoder reports malformed messages as `Decode_Error`. The receiving loop
+logs and drops them without dispatching, sending a Caddy reply, or stopping.
+Include the Agent receive-loop correction so the handler covers errors raised
+while decoding, not just errors raised once dispatch begins.
+
+The existing GNATCOLL object reader keeps the last value for duplicate keys.
+Check uniqueness before that information is lost. Reuse shared parsing where
+it can enforce these rules; revisit the scope before adding a second parser.
+
+Test through public encode, decode, and dispatch with real CZMQ message
+frames. Use representative fixtures for each invariant:
+
+- Decode hand-written JSON and inspect encoded properties against the tables,
+  independently of round-trip tests. Cover both message kinds, both
+  predecessor forms, and all three outcomes. Verify exact UTF-8 Caddyfile
+  bytes with multibyte and escaped characters and that each kind reaches
+  only its dedicated handler.
+- Reject invalid IDs, types, enum spellings, hashes, `null`, missing required
+  fields, and inconsistent Result combinations. Accept an unknown property;
+  reject duplicate `kind` before routing and duplicate Caddy properties,
+  including escape-equivalent names. Reject an extra Caddy payload frame.
+- Verify a valid 4096-byte diagnostic with multibyte text, rejection above
+  the limit, and preservation of empty versus omitted diagnostics. Use a
+  multibyte character crossing the limit to check truncation at the producer
+  boundary when #216 adds production and replay.
+- Verify the Agent drops malformed input and receives a subsequent valid
+  message. A well-formed Command with a mismatching content hash still
+  dispatches so the apply flow can report the mismatch.
 
 ## Agent apply transaction
 

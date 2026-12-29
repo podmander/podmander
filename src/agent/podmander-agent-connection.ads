@@ -10,8 +10,8 @@
 package Podmander.Agent.Connection is
 
    -- Run one full connection attempt: connect -> enrol -> connected
-   -- loop. Returns when the cycle ends (registration timeout,
-   -- decode error, connection lost, or shutdown). On exit Self.State
+   -- loop. Drops malformed input after enrollment. Returns when the cycle
+   -- ends (registration failure, connection lost, or shutdown). On exit Self.State
    -- reflects whether the cycle succeeded (left in Connected only on
    -- shutdown) or failed (Disconnected). Self.Backoff is updated on
    -- registration timeout.

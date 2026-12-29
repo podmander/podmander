@@ -4,6 +4,7 @@
 with AUnit.Assertions;
 with AUnit.Test_Cases;
 with Ada.Calendar;
+with Ada.Exceptions;
 with Ada.Strings.Unbounded;
 with CZMQ.Messages;
 with GNATCOLL.JSON;
@@ -835,6 +836,618 @@ package body Podmander.Messages_Tests is
          null;  --  Expected
    end Test_Decode_Code_Unknown_JSON;
 
+   procedure Test_Caddy_Config_Command_First_Apply
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use GNATCOLL.JSON;
+      use Podmander.Messages;
+
+      Combining_Acute  : constant String :=
+        Character'Val (16#CC#) & Character'Val (16#81#);
+      CRLF             : constant String :=
+        Character'Val (13) & Character'Val (10);
+      Expected_Content : constant String :=
+        "example.com {"
+        & CRLF
+        & "  respond ""Cafe"
+        & Combining_Acute
+        & " \ path"""
+        & CRLF
+        & "}"
+        & CRLF;
+      --  Deliberately not the content digest: the Agent checks it later.
+      Candidate_Hash   : constant String (1 .. 64) := (others => '0');
+      Incoming         : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+      Outgoing         : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+      Expected         : constant JSON_Value := Create_Object;
+   begin
+      Incoming.Add_String
+        ("{""kind"":""caddy_config_command"",""attempt_id"":42,"
+         & """configuration_version"":1,"
+         & """content"":""example.com {\r\n  respond \""Cafe"
+         & Combining_Acute
+         & " \\ path\""\r\n}\r\n"","
+         & """candidate_hash"":"""
+         & Candidate_Hash
+         & """}");
+
+      declare
+         Command : constant Protocol_Message'Class := Decode (Incoming);
+      begin
+         Command.Encode (Outgoing);
+      end;
+      Assert (Outgoing.Size = 1, "Expected exactly one Command payload frame");
+
+      Expected.Set_Field ("kind", "caddy_config_command");
+      Expected.Set_Field ("attempt_id", Integer'(42));
+      Expected.Set_Field ("configuration_version", Integer'(1));
+      Expected.Set_Field ("content", Expected_Content);
+      Expected.Set_Field ("candidate_hash", Candidate_Hash);
+      declare
+         Payload : constant String := Outgoing.Pop_String;
+         Object  : constant JSON_Value := Read (Payload);
+      begin
+         Assert (Object.Kind = JSON_Object_Type, "Expected a JSON object");
+         Assert
+           (not Object.Has_Field ("expected_previous_hash"),
+            "First-apply Command must omit expected_previous_hash");
+         Assert
+           (Object = Expected,
+            "Unexpected first-apply Command fields or values: " & Payload);
+      end;
+   end Test_Caddy_Config_Command_First_Apply;
+
+   procedure Test_Caddy_Config_Result_Outcomes
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use GNATCOLL.JSON;
+      use Podmander.Messages;
+
+      Candidate_Hash : constant String (1 .. 64) := (others => 'a');
+      Observed_Hash  : constant String (1 .. 64) := (others => 'b');
+      Common_Fields  : constant String :=
+        "{""kind"":""caddy_config_result"",""attempt_id"":43,"
+        & """configuration_version"":2,""candidate_hash"":"""
+        & Candidate_Hash
+        & """,";
+
+      procedure Check_Result
+        (Wire_Fields          : String;
+         Outcome              : String;
+         Active_Hash          : String := "";
+         Failure_Stage        : String := "";
+         Has_Empty_Diagnostic : Boolean := False)
+      is
+         Incoming : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+         Outgoing : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+         Expected : constant JSON_Value := Create_Object;
+      begin
+         Incoming.Add_String (Common_Fields & Wire_Fields & "}");
+         declare
+            Result : constant Protocol_Message'Class := Decode (Incoming);
+         begin
+            Result.Encode (Outgoing);
+         end;
+         Assert (Outgoing.Size = 1, Outcome & ": expected one payload frame");
+
+         Expected.Set_Field ("kind", "caddy_config_result");
+         Expected.Set_Field ("attempt_id", Integer'(43));
+         Expected.Set_Field ("configuration_version", Integer'(2));
+         Expected.Set_Field ("candidate_hash", Candidate_Hash);
+         Expected.Set_Field ("outcome", Outcome);
+         if Active_Hash /= "" then
+            Expected.Set_Field ("active_hash", Active_Hash);
+         end if;
+         if Failure_Stage /= "" then
+            Expected.Set_Field ("failure_stage", Failure_Stage);
+         end if;
+         if Has_Empty_Diagnostic then
+            Expected.Set_Field ("diagnostic", "");
+         end if;
+
+         declare
+            Payload : constant String := Outgoing.Pop_String;
+            Object  : constant JSON_Value := Read (Payload);
+         begin
+            Assert
+              (Object = Expected,
+               Outcome & ": unexpected Result fields or values: " & Payload);
+         end;
+      end Check_Result;
+   begin
+      Check_Result
+        ("""outcome"":""applied"",""active_hash"":""" & Candidate_Hash & """",
+         Outcome     => "applied",
+         Active_Hash => Candidate_Hash);
+      Check_Result
+        ("""outcome"":""failed"",""failure_stage"":""activation"","
+         & """active_hash"":"""
+         & Observed_Hash
+         & """,""diagnostic"":""""",
+         Outcome              => "failed",
+         Active_Hash          => Observed_Hash,
+         Failure_Stage        => "activation",
+         Has_Empty_Diagnostic => True);
+      Check_Result
+        ("""outcome"":""failed"",""failure_stage"":""activation""",
+         Outcome       => "failed",
+         Failure_Stage => "activation");
+      Check_Result
+        ("""outcome"":""rollback_failed"",""failure_stage"":""rollback""",
+         Outcome       => "rollback_failed",
+         Failure_Stage => "rollback");
+   end Test_Caddy_Config_Result_Outcomes;
+
+   procedure Test_Decode_Duplicate_Top_Level_Keys
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use Podmander.Messages;
+      use Podmander.Messages.Status_Queries;
+
+      Candidate_Hash : constant String (1 .. 64) := (others => 'a');
+      Caddy_Result   : constant String :=
+        "{""kind"":""caddy_config_result"",""attempt_id"":43,"
+        & """configuration_version"":2,""candidate_hash"":"""
+        & Candidate_Hash
+        & """,""outcome"":""failed"",""failure_stage"":""activation"","
+        & """metadata"":{""source"":""agent"",""source"":""journal""}";
+
+      function Decode_Payload (Payload : String) return Protocol_Message'Class
+      is
+         Incoming : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+      begin
+         Incoming.Add_String (Payload);
+         return Decode (Incoming);
+      end Decode_Payload;
+
+      function Is_Rejected (Payload : String) return Boolean is
+      begin
+         declare
+            Decoded : constant Protocol_Message'Class :=
+              Decode_Payload (Payload);
+            pragma Unreferenced (Decoded);
+         begin
+            return False;
+         end;
+      exception
+         when Decode_Error =>
+            return True;
+      end Is_Rejected;
+   begin
+      Assert
+        (Decode_Payload
+           ("{""kind"":""status"",""source"":""cli"",""source"":""cli""}")
+         in Status_Query,
+         "Status Query must still accept duplicate non-kind properties");
+      Assert
+        (Decode_Payload (Caddy_Result & "}") in Caddy_Config_Result_Type'Class,
+         "Caddy Result must accept an unknown property with nested duplicates");
+
+      declare
+         Legacy_Rejected : constant Boolean :=
+           Is_Rejected ("{""kind"":""status"",""kind"":""status""}");
+         Caddy_Rejected  : constant Boolean :=
+           Is_Rejected
+             (Caddy_Result & ",""metadat\u0061"":{""source"":""agent""}}");
+      begin
+         Assert
+           (Legacy_Rejected and Caddy_Rejected,
+            (if Legacy_Rejected
+             then ""
+             else "Status Query accepted duplicate kind. ")
+            & (if Caddy_Rejected
+               then ""
+               else "Caddy Result accepted escape-equivalent metadata keys."));
+      end;
+   end Test_Decode_Duplicate_Top_Level_Keys;
+
+   procedure Test_Decode_Caddy_Wire_Values
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use Podmander.Messages;
+
+      Candidate_Hash : constant String (1 .. 64) := (others => 'a');
+      Previous_Hash  : constant String (1 .. 64) := (others => 'b');
+      Uppercase_Hash : constant String (1 .. 64) := (others => 'A');
+      Failures       : Unbounded_String;
+
+      function Command
+        (Attempt_Id : String := "1";
+         Version    : String := "1";
+         Content    : String := ",""content"":""http:// {}""";
+         Hash       : String := Candidate_Hash;
+         Extra      : String := "") return String
+      is ("{""kind"":""caddy_config_command"",""attempt_id"":"
+          & Attempt_Id
+          & ",""configuration_version"":"
+          & Version
+          & Content
+          & ",""candidate_hash"":"""
+          & Hash
+          & """"
+          & Extra
+          & "}");
+
+      function Result (Fields : String) return String
+      is ("{""kind"":""caddy_config_result"",""attempt_id"":1,"
+          & """configuration_version"":1,""candidate_hash"":"""
+          & Candidate_Hash
+          & ""","
+          & Fields
+          & "}");
+
+      procedure Check_Command (Payload : String; Label : String) is
+         Incoming : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+      begin
+         Incoming.Add_String (Payload);
+         Assert
+           (Decode (Incoming) in Caddy_Config_Command_Type'Class,
+            Label & ": expected a Caddy Config Command");
+      end Check_Command;
+
+      procedure Require_Decode_Error (Payload : String; Label : String) is
+         Incoming : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+      begin
+         Incoming.Add_String (Payload);
+         begin
+            declare
+               Decoded : constant Protocol_Message'Class := Decode (Incoming);
+               pragma Unreferenced (Decoded);
+            begin
+               null;
+            end;
+         exception
+            when Decode_Error =>
+               return;
+
+            when Error : others =>
+               Append
+                 (Failures,
+                  Label
+                  & ": expected Decode_Error, got "
+                  & Ada.Exceptions.Exception_Name (Error)
+                  & ASCII.LF);
+               return;
+         end;
+
+         Append (Failures, Label & ": accepted invalid payload" & ASCII.LF);
+      end Require_Decode_Error;
+   begin
+      Check_Command
+        (Command (Attempt_Id => "2147483647"), "first apply with maximum ID");
+      Check_Command
+        (Command
+           (Version => "2147483647",
+            Extra   =>
+              ",""expected_previous_hash"":""" & Previous_Hash & """"),
+         "replacement with maximum version");
+
+      Require_Decode_Error (Command (Attempt_Id => "0"), "zero attempt ID");
+      Require_Decode_Error
+        (Command (Version => "2147483648"), "version above maximum");
+      Require_Decode_Error
+        (Command (Attempt_Id => """1"""), "string attempt ID");
+      Require_Decode_Error (Command (Attempt_Id => "1.0"), "fractional ID");
+      Require_Decode_Error (Command (Attempt_Id => "1e0"), "exponent ID");
+      Require_Decode_Error (Command (Content => ""), "missing content");
+      Require_Decode_Error
+        (Command (Content => ",""content"":false"), "non-string content");
+      Require_Decode_Error
+        (Command (Extra => ",""expected_previous_hash"":null"),
+         "null predecessor");
+      Require_Decode_Error
+        (Command (Hash => Uppercase_Hash), "uppercase candidate hash");
+
+      Require_Decode_Error
+        (Result ("""outcome"":""Failed"",""failure_stage"":""activation"""),
+         "wrong outcome case");
+      Require_Decode_Error
+        (Result
+           ("""outcome"":""applied"",""active_hash"":"""
+            & Previous_Hash
+            & """"),
+         "applied with a different active hash");
+      Require_Decode_Error
+        (Result ("""outcome"":""failed"",""failure_stage"":""rollback"""),
+         "failed with rollback stage");
+      Require_Decode_Error
+        (Result
+           ("""outcome"":""rollback_failed"",""failure_stage"":""rollback"","
+            & """active_hash"":"""
+            & Previous_Hash
+            & """"),
+         "rollback_failed with active hash");
+
+      Require_Decode_Error ("[]", "non-object payload");
+      Require_Decode_Error ("{""kind"":42}", "non-string kind");
+
+      Assert (Length (Failures) = 0, To_String (Failures));
+   end Test_Decode_Caddy_Wire_Values;
+
+   procedure Test_Caddy_Diagnostic_Byte_Limit
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use GNATCOLL.JSON;
+      use Podmander.Messages;
+
+      Candidate_Hash : constant String (1 .. 64) := (others => 'a');
+      Prefix         : constant String (1 .. 4094) := (others => 'x');
+      E_Acute        : constant String :=
+        Character'Val (16#C3#) & Character'Val (16#A9#);
+      Expected       : constant String := Prefix & E_Acute;
+      Incoming       : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+      Outgoing       : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+
+      function Failed_Result (Diagnostic : String) return String
+      is ("{""kind"":""caddy_config_result"",""attempt_id"":43,"
+          & """configuration_version"":2,""candidate_hash"":"""
+          & Candidate_Hash
+          & """,""outcome"":""failed"",""failure_stage"":""activation"","
+          & """diagnostic"":"""
+          & Diagnostic
+          & """}");
+   begin
+      Incoming.Add_String (Failed_Result (Prefix & "\u00e9"));
+      declare
+         Result : constant Protocol_Message'Class := Decode (Incoming);
+      begin
+         Assert
+           (Result in Caddy_Config_Result_Type'Class,
+            "Expected a Caddy Config Result at the diagnostic byte limit");
+         Result.Encode (Outgoing);
+      end;
+      Assert (Outgoing.Size = 1, "Expected exactly one Result payload frame");
+      declare
+         Object     : constant JSON_Value := Read (Outgoing.Pop_String);
+         Diagnostic : constant String := Object.Get ("diagnostic");
+      begin
+         Assert
+           (Diagnostic = Expected,
+            "Expected exact preservation of the 4096 diagnostic bytes");
+      end;
+
+      declare
+         Oversize : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+      begin
+         Oversize.Add_String (Failed_Result (Prefix & "x" & E_Acute));
+         begin
+            declare
+               Result : constant Protocol_Message'Class := Decode (Oversize);
+               pragma Unreferenced (Result);
+            begin
+               Assert
+                 (False, "Expected Decode_Error for 4097-byte diagnostic");
+            end;
+         exception
+            when Decode_Error =>
+               null;
+         end;
+      end;
+   end Test_Caddy_Diagnostic_Byte_Limit;
+
+   procedure Test_Caddy_Framing_And_Dispatch
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use Podmander.Messages;
+
+      type Callback is (Command, Result, Status, Other);
+      type Callback_Counts is array (Callback) of Natural;
+
+      package Recording is
+         type Handler is new Message_Handler with record
+            Calls : Callback_Counts := [others => 0];
+         end record;
+
+         overriding
+         procedure Handle_Caddy_Config_Command
+           (H : in out Handler; M : Caddy_Config_Command_Type'Class);
+         overriding
+         procedure Handle_Caddy_Config_Result
+           (H : in out Handler; M : Caddy_Config_Result_Type'Class);
+         overriding
+         procedure Handle_Status_Query
+           (H : in out Handler; M : Status_Query_Type'Class);
+         overriding
+         procedure Handle_Registration_Request
+           (H : in out Handler; M : Registration_Request_Type'Class);
+         overriding
+         procedure Handle_Heartbeat
+           (H : in out Handler; M : Heartbeat_Message_Type'Class);
+         overriding
+         procedure Handle_Deployment_Command
+           (H : in out Handler; M : Deployment_Command_Type'Class);
+         overriding
+         procedure Handle_Deployment_Result
+           (H : in out Handler; M : Deployment_Result_Type'Class);
+         overriding
+         procedure Handle_Status_Response
+           (H : in out Handler; M : Status_Response_Type'Class);
+         overriding
+         procedure Handle_Stack_Submission
+           (H : in out Handler; M : Stack_Submission_Type'Class);
+         overriding
+         procedure Handle_Stack_Submission_Result
+           (H : in out Handler; M : Stack_Submission_Result_Type'Class);
+      end Recording;
+
+      package body Recording is
+         overriding
+         procedure Handle_Caddy_Config_Command
+           (H : in out Handler; M : Caddy_Config_Command_Type'Class)
+         is
+            pragma Unreferenced (M);
+         begin
+            H.Calls (Command) := H.Calls (Command) + 1;
+         end Handle_Caddy_Config_Command;
+
+         overriding
+         procedure Handle_Caddy_Config_Result
+           (H : in out Handler; M : Caddy_Config_Result_Type'Class)
+         is
+            pragma Unreferenced (M);
+         begin
+            H.Calls (Result) := H.Calls (Result) + 1;
+         end Handle_Caddy_Config_Result;
+
+         overriding
+         procedure Handle_Status_Query
+           (H : in out Handler; M : Status_Query_Type'Class)
+         is
+            pragma Unreferenced (M);
+         begin
+            H.Calls (Status) := H.Calls (Status) + 1;
+         end Handle_Status_Query;
+
+         overriding
+         procedure Handle_Registration_Request
+           (H : in out Handler; M : Registration_Request_Type'Class)
+         is
+            pragma Unreferenced (M);
+         begin
+            H.Calls (Other) := H.Calls (Other) + 1;
+         end Handle_Registration_Request;
+
+         overriding
+         procedure Handle_Heartbeat
+           (H : in out Handler; M : Heartbeat_Message_Type'Class)
+         is
+            pragma Unreferenced (M);
+         begin
+            H.Calls (Other) := H.Calls (Other) + 1;
+         end Handle_Heartbeat;
+
+         overriding
+         procedure Handle_Deployment_Command
+           (H : in out Handler; M : Deployment_Command_Type'Class)
+         is
+            pragma Unreferenced (M);
+         begin
+            H.Calls (Other) := H.Calls (Other) + 1;
+         end Handle_Deployment_Command;
+
+         overriding
+         procedure Handle_Deployment_Result
+           (H : in out Handler; M : Deployment_Result_Type'Class)
+         is
+            pragma Unreferenced (M);
+         begin
+            H.Calls (Other) := H.Calls (Other) + 1;
+         end Handle_Deployment_Result;
+
+         overriding
+         procedure Handle_Status_Response
+           (H : in out Handler; M : Status_Response_Type'Class)
+         is
+            pragma Unreferenced (M);
+         begin
+            H.Calls (Other) := H.Calls (Other) + 1;
+         end Handle_Status_Response;
+
+         overriding
+         procedure Handle_Stack_Submission
+           (H : in out Handler; M : Stack_Submission_Type'Class)
+         is
+            pragma Unreferenced (M);
+         begin
+            H.Calls (Other) := H.Calls (Other) + 1;
+         end Handle_Stack_Submission;
+
+         overriding
+         procedure Handle_Stack_Submission_Result
+           (H : in out Handler; M : Stack_Submission_Result_Type'Class)
+         is
+            pragma Unreferenced (M);
+         begin
+            H.Calls (Other) := H.Calls (Other) + 1;
+         end Handle_Stack_Submission_Result;
+      end Recording;
+
+      Recorder       : Recording.Handler;
+      Candidate_Hash : constant String :=
+        "907a78280e5ffc681334932551ce0ebdc54da6021ad102f00bb7b7b8acfaf81c";
+      Caddy_Command  : constant String :=
+        "{""kind"":""caddy_config_command"",""attempt_id"":1,"
+        & """configuration_version"":1,""content"":""http:// {\n}\n"","
+        & """candidate_hash"":"""
+        & Candidate_Hash
+        & """}";
+      Caddy_Result   : constant String :=
+        "{""kind"":""caddy_config_result"",""attempt_id"":1,"
+        & """configuration_version"":1,""outcome"":""applied"","
+        & """candidate_hash"":"""
+        & Candidate_Hash
+        & """,""active_hash"":"""
+        & Candidate_Hash
+        & """}";
+
+      function Accepted
+        (Payload : String; Trailing_Frame : Boolean := False) return Boolean
+      is
+         Incoming : CZMQ.Messages.Message := CZMQ.Messages.New_Message;
+         Decoded  : Boolean := False;
+      begin
+         Incoming.Add_String (Payload);
+         if Trailing_Frame then
+            Incoming.Add_String ("{}");
+         end if;
+
+         declare
+            Message : constant Protocol_Message'Class := Decode (Incoming);
+         begin
+            Decoded := True;
+            Message.Dispatch_To (Recorder);
+         end;
+         return True;
+      exception
+         when Decode_Error =>
+            Assert (not Decoded, "Decode_Error must occur before dispatch");
+            return False;
+      end Accepted;
+   begin
+      Assert (Accepted (Caddy_Command), "Single-frame Caddy Command rejected");
+      Assert
+        (Recorder.Calls = Callback_Counts'[Command => 1, others => 0],
+         "Only the Caddy Command handler should receive a Caddy Command");
+
+      Assert (Accepted (Caddy_Result), "Single-frame Caddy Result rejected");
+      Assert
+        (Recorder.Calls
+         = Callback_Counts'[Command => 1, Result => 1, others => 0],
+         "Only the Caddy Result handler should receive a Caddy Result");
+
+      Assert
+        (Accepted ("{""kind"":""status""}", Trailing_Frame => True),
+         "Legacy Status Query must still accept a trailing payload frame");
+      Assert
+        (Recorder.Calls = [Command => 1, Result => 1, Status => 1, Other => 0],
+         "Legacy Status Query did not reach only the status handler");
+
+      declare
+         Command_Accepted : constant Boolean :=
+           Accepted (Caddy_Command, Trailing_Frame => True);
+         Result_Accepted  : constant Boolean :=
+           Accepted (Caddy_Result, Trailing_Frame => True);
+      begin
+         Assert
+           (not Command_Accepted and not Result_Accepted,
+            (if Command_Accepted
+             then "Caddy Command accepted a second payload frame. "
+             else "")
+            & (if Result_Accepted
+               then "Caddy Result accepted a second payload frame."
+               else ""));
+      end;
+      Assert
+        (Recorder.Calls = [Command => 1, Result => 1, Status => 1, Other => 0],
+         "Rejected Caddy messages must not reach a handler");
+   end Test_Caddy_Framing_And_Dispatch;
+
    overriding
    procedure Register_Tests (T : in out Message_Test) is
       use AUnit.Test_Cases.Registration;
@@ -859,6 +1472,30 @@ package body Podmander.Messages_Tests is
         (T,
          Test_Deploy_Command_Negative_Catalog_Id'Access,
          "Deployment_Command rejects negative catalog_id");
+      Register_Routine
+        (T,
+         Test_Caddy_Config_Command_First_Apply'Access,
+         "Caddy_Config_Command preserves first-apply payload");
+      Register_Routine
+        (T,
+         Test_Caddy_Config_Result_Outcomes'Access,
+         "Caddy_Config_Result preserves outcome payloads");
+      Register_Routine
+        (T,
+         Test_Decode_Duplicate_Top_Level_Keys'Access,
+         "Decode rejects duplicate top-level protocol keys");
+      Register_Routine
+        (T,
+         Test_Decode_Caddy_Wire_Values'Access,
+         "Decode validates Caddy wire values");
+      Register_Routine
+        (T,
+         Test_Caddy_Diagnostic_Byte_Limit'Access,
+         "Caddy Result enforces diagnostic byte limit");
+      Register_Routine
+        (T,
+         Test_Caddy_Framing_And_Dispatch'Access,
+         "Caddy single-frame typed dispatch");
       Register_Routine
         (T,
          Test_Deploy_Result_Ok_Round_Trip'Access,

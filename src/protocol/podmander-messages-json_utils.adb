@@ -13,10 +13,7 @@ package body Podmander.Messages.JSON_Utils is
    ----------
    function Get_Kind (Obj : GNATCOLL.JSON.JSON_Value) return String is
    begin
-      if not Obj.Has_Field (Kind_Field) then
-         raise Decode_Error with "missing '" & Kind_Field & "' field";
-      end if;
-      return Obj.Get (Kind_Field);
+      return Get_Field (Obj, Kind_Field);
    end Get_Kind;
 
    ----------
@@ -52,17 +49,7 @@ package body Podmander.Messages.JSON_Utils is
    function Get_Field
      (Obj : GNATCOLL.JSON.JSON_Value; Field : String) return Integer is
    begin
-      if not Obj.Has_Field (Field) then
-         raise Decode_Error with "missing field '" & Field & "'";
-      end if;
-      declare
-         Val : constant GNATCOLL.JSON.JSON_Value := Obj.Get (Field);
-      begin
-         if Val.Kind /= GNATCOLL.JSON.JSON_Int_Type then
-            raise Decode_Error with "field '" & Field & "' is not an integer";
-         end if;
-         return Val.Get;
-      end;
+      return Integer (Integer_Field (Obj, Field));
    end Get_Field;
 
    ---------------

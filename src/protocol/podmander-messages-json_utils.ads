@@ -11,7 +11,7 @@ package Podmander.Messages.JSON_Utils is
    --  JSON field name used for message type dispatch
 
    --  Extract the "kind" field from a parsed JSON object.
-   --  Raises Decode_Error if the field is missing.
+   --  Raises Decode_Error if the field is missing or not a string.
    function Get_Kind (Obj : GNATCOLL.JSON.JSON_Value) return String;
 
    --  Set the "kind" field on a JSON object.

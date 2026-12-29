@@ -28,6 +28,8 @@ package Podmander.Messages is
    Status_Ack_Kind              : constant String := "status_ack";
    Stack_Submission_Kind        : constant String := "stack_submission";
    Stack_Submission_Result_Kind : constant String := "stack_submission_ack";
+   Caddy_Config_Command_Kind    : constant String := "caddy_config_command";
+   Caddy_Config_Result_Kind     : constant String := "caddy_config_result";
 
    -- Base interface for all protocol messages
    type Protocol_Message is interface;
@@ -67,11 +69,13 @@ package Podmander.Messages is
    with null record;
    type Stack_Submission_Result_Type is abstract new Protocol_Message
    with null record;
+   type Caddy_Config_Command_Type is abstract new Protocol_Message
+   with null record;
+   type Caddy_Config_Result_Type is abstract new Protocol_Message
+   with null record;
 
-   -- Handler contract for inbound messages. Adding a new message category
-   -- adds a new abstract anchor above and a new primitive here; the
-   -- compiler then forces every Message_Handler implementation to provide
-   -- a body. This interface is the single manifest of known operations.
+   -- Handler contract for inbound messages. Each category has an abstract
+   -- anchor above and a dedicated primitive here.
    procedure Handle_Registration_Request
      (H : in out Message_Handler; M : Registration_Request_Type'Class)
    is abstract;
@@ -104,6 +108,16 @@ package Podmander.Messages is
      (H : in out Message_Handler; M : Stack_Submission_Result_Type'Class)
    is abstract;
 
+   --  Agent apply behavior is supplied separately from the shared protocol.
+   procedure Handle_Caddy_Config_Command
+     (H : in out Message_Handler; M : Caddy_Config_Command_Type'Class)
+   is null;
+
+   --  Controller confirmation is supplied separately from the shared protocol.
+   procedure Handle_Caddy_Config_Result
+     (H : in out Message_Handler; M : Caddy_Config_Result_Type'Class)
+   is null;
+
    -- Decoder registry: each concrete message type registers a decoder
    -- keyed by its kind string at child-package elaboration.
    type Decoder_Access is
@@ -118,5 +132,15 @@ package Podmander.Messages is
    -- the kind is not registered.
    function Decode
      (Msg : in out CZMQ.Messages.Message) return Protocol_Message'Class;
+
+private
+
+   function Integer_Field
+     (Obj     : GNATCOLL.JSON.JSON_Value;
+      Field   : String;
+      Minimum : Long_Long_Integer := Long_Long_Integer'First;
+      Maximum : Long_Long_Integer := Long_Long_Integer'Last)
+      return Long_Long_Integer;
+   --  Read a required integer within the bounds set by the message type.
 
 end Podmander.Messages;

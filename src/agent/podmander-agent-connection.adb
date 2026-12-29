@@ -132,6 +132,8 @@ package body Podmander.Agent.Connection is
       -- Stop, or connection error.
       Self.Sock.Set_Receive_Timeout (Poll_Interval_Ms);
       declare
+         use Podmander.Messages;
+
          Handler : Message_Handlers.Agent_Handler :=
            (Agt => Self'Unchecked_Access);
       begin
@@ -150,16 +152,15 @@ package body Podmander.Agent.Connection is
                   begin
                      CZMQ.Messages.Receive (Self.Sock, Msg, Status);
                      if Status /= CZMQ.Messages.Timeout then
-                        declare
-                           Decoded :
-                             constant Podmander
-                                        .Messages
-                                        .Protocol_Message'Class :=
-                               Podmander.Messages.Decode (Msg);
                         begin
-                           Decoded.Dispatch_To (Handler);
+                           declare
+                              Decoded : constant Protocol_Message'Class :=
+                                Decode (Msg);
+                           begin
+                              Decoded.Dispatch_To (Handler);
+                           end;
                         exception
-                           when Podmander.Messages.Decode_Error =>
+                           when Decode_Error =>
                               Podmander.Logging.Warning
                                 ("agent", "Malformed message from controller");
                         end;

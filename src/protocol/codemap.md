@@ -4,9 +4,8 @@
 
 Wire-level domain contract shared by Podmander deliverables. It defines stable
 types for nodes and agents plus JSON-over-CZMQ protocol messages used between
-CLI/operator clients, the controller, and agents: registration, heartbeats,
-Deployment_Command, Deployment_Result, status, Stack_Submission, and
-Stack_Submission results.
+CLI/operator clients, the Controller, and Agents: registration, heartbeats,
+Service deployment, status, Stack Submission, and Caddy configuration.
 
 ## Design
 
@@ -21,9 +20,16 @@ Stack_Submission results.
 - Decoding is registry-based. Child packages register decoder functions by JSON
   `kind` during elaboration; `Podmander.Messages.All_Kinds` forces elaboration
   of all known message packages for consumers that call the generic decoder.
-- `JSON_Utils` centralizes field extraction, `kind` handling, timestamp
-  formatting, and `Result_Code` string conversion so concrete messages share the
-  same Decode_Error behavior.
+- The registry checks top-level key occurrences before dispatch to reject an
+  ambiguous `kind`. Caddy messages also reject duplicate top-level properties
+  and require exactly one JSON payload frame.
+- `Podmander.Messages` provides private integer-field decoding and range checks
+  for its descendants. `JSON_Utils` provides the existing field adapters,
+  timestamp formatting, and `Result_Code` conversion.
+- `Podmander.Messages.Caddy_Config` owns the shared wire values for the typed
+  `Commands` and `Results` children. Their separate handler operations stop at
+  dispatch; Agent apply and Controller confirmation do not belong in the codec.
+  See the [Caddy wire contract](../../notes/spec/207-caddy-configuration-reconciliation.md#protocol-contract).
 
 ## Flow
 

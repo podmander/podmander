@@ -2,7 +2,9 @@
 --  SPDX-License-Identifier: Apache-2.0
 
 with Ada.Containers.Indefinite_Hashed_Maps;
+with Ada.Containers.Indefinite_Hashed_Sets;
 with Ada.Strings.Hash;
+with GNATCOLL.Buffer;
 with Podmander.Messages.JSON_Utils;
 
 package body Podmander.Messages is
@@ -31,24 +33,136 @@ package body Podmander.Messages is
       Decoders.Insert (Kind, Decoder);
    end Register;
 
+   function Integer_Field
+     (Obj     : GNATCOLL.JSON.JSON_Value;
+      Field   : String;
+      Minimum : Long_Long_Integer := Long_Long_Integer'First;
+      Maximum : Long_Long_Integer := Long_Long_Integer'Last)
+      return Long_Long_Integer
+   is
+      use type GNATCOLL.JSON.JSON_Value_Type;
+
+      Value  : constant GNATCOLL.JSON.JSON_Value := Obj.Get (Field);
+      Number : Long_Long_Integer;
+   begin
+      if not Obj.Has_Field (Field) then
+         raise Decode_Error with "missing field '" & Field & "'";
+      elsif Value.Kind /= GNATCOLL.JSON.JSON_Int_Type then
+         raise Decode_Error with "field '" & Field & "' is not an integer";
+      end if;
+
+      Number := Value.Get;
+      if Number not in Minimum .. Maximum then
+         raise Decode_Error
+           with "field '" & Field & "' is outside integer range";
+      end if;
+      return Number;
+   end Integer_Field;
+
+   function Is_Caddy_Config_Kind (Kind : String) return Boolean
+   is (Kind in Caddy_Config_Command_Kind | Caddy_Config_Result_Kind);
+
+   procedure Check_Top_Level_Keys
+     (Raw : String; Obj : GNATCOLL.JSON.JSON_Value)
+   is
+      use GNATCOLL.JSON;
+
+      package Key_Sets is new
+        Ada.Containers.Indefinite_Hashed_Sets
+          (Element_Type        => String,
+           Hash                => Ada.Strings.Hash,
+           Equivalent_Elements => "=");
+
+      Kind_Value : constant JSON_Value := Obj.Get (JSON_Utils.Kind_Field);
+      Check_All  : constant Boolean :=
+        Kind_Value.Kind = JSON_String_Type
+        and then Is_Caddy_Config_Kind (Kind_Value.Get);
+
+      Data       : GNATCOLL.Buffer.Reader := GNATCOLL.Buffer.Open_String (Raw);
+      Parser     : JSON_Parser;
+      Depth      : Natural := 0;
+      Expect_Key : Boolean := True;
+      Seen_Kind  : Boolean := False;
+      Seen_Keys  : Key_Sets.Set;
+   begin
+      --  The tree retains only the last value for each name. At depth one
+      --  the stream still has each key followed by the start of its value.
+      loop
+         declare
+            Event : constant JSON_Parser_Event := Parse_Next (Parser, Data);
+         begin
+            exit when Event.Kind = DOC_END;
+            if Depth = 1 and then Event.Kind /= OBJECT_END then
+               if Expect_Key then
+                  declare
+                     Key : constant String := Decode_As_String (Event, Data);
+                  begin
+                     if Key = JSON_Utils.Kind_Field then
+                        if Seen_Kind then
+                           raise Decode_Error with "duplicate 'kind' field";
+                        end if;
+                        Seen_Kind := True;
+                     elsif Check_All then
+                        if Seen_Keys.Contains (Key) then
+                           raise Decode_Error
+                             with "duplicate top-level key in Caddy message";
+                        end if;
+                        Seen_Keys.Insert (Key);
+                     end if;
+                  end;
+               end if;
+               Expect_Key := not Expect_Key;
+            end if;
+
+            case Event.Kind is
+               when OBJECT_START | ARRAY_START =>
+                  Depth := Depth + 1;
+
+               when OBJECT_END | ARRAY_END     =>
+                  Depth := Depth - 1;
+
+               when others                     =>
+                  null;
+            end case;
+         end;
+      end loop;
+   exception
+      when Invalid_JSON_Stream =>
+         raise Decode_Error with "malformed JSON in message";
+   end Check_Top_Level_Keys;
+
    function Decode
      (Msg : in out CZMQ.Messages.Message) return Protocol_Message'Class
    is
+      use type GNATCOLL.JSON.JSON_Value_Type;
+
       Raw    : constant String := Msg.Pop_String;
       Result : constant GNATCOLL.JSON.Read_Result := GNATCOLL.JSON.Read (Raw);
    begin
-      if not Result.Success then
+      if not Result.Success
+        or else Result.Value.Kind /= GNATCOLL.JSON.JSON_Object_Type
+      then
          raise Decode_Error with "malformed JSON in message";
       end if;
 
       declare
-         Obj  : constant GNATCOLL.JSON.JSON_Value := Result.Value;
-         Kind : constant String := JSON_Utils.Get_Kind (Obj);
+         Obj : constant GNATCOLL.JSON.JSON_Value := Result.Value;
       begin
-         if Decoders.Contains (Kind) then
-            return Decoders (Kind).all (Obj);
-         end if;
-         raise Decode_Error with "unknown message kind: " & Kind;
+         Check_Top_Level_Keys (Raw, Obj);
+
+         declare
+            Kind : constant String := JSON_Utils.Get_Kind (Obj);
+         begin
+            if Is_Caddy_Config_Kind (Kind) and then Msg.Size /= 0 then
+               raise Decode_Error
+                 with "Caddy messages require exactly one payload frame";
+            end if;
+
+            if Decoders.Contains (Kind) then
+               return Decoders (Kind).all (Obj);
+            end if;
+            raise Decode_Error with "unknown message kind: " & Kind;
+         end;
       end;
    end Decode;
 

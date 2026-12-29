@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Controller saves a desired Caddyfile per Ingress Node from its
   successfully deployed Service Versions, even while the Agent is offline
   (#215)
+- Dedicated Caddy configuration Commands and Results have typed dispatch over
+  the shared JSON protocol, which checks ID ranges before narrowing (#212)
 
 ### Changed
 
@@ -35,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Service updates preserve the assigned Node, even when its Agent is
   unavailable (#227)
+- The Agent drops malformed Controller messages and continues receiving (#212)
 
 ## [0.5.0] - 2026-09-22
 
